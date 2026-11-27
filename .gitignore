@@ -1,6 +1,5 @@
+.sako/
+node_modules/
 .env
 .env.*
-!.env.example
 *.pem
-node_modules/
-.sako/

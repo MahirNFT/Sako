@@ -1,0 +1,20 @@
+import {cp,mkdir,readFile,writeFile,stat} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+import {patches} from './brand.mjs';
+const root=fileURLToPath(new URL('../',import.meta.url));
+const source=path.join(root,'upstream'),target=path.join(root,'.sako/studio');
+const pinned='7746dd22068175ede684c455529bdd3d12a2f07d';
+const git=(args)=>execFileSync('git',['-C',source,...args],{encoding:'utf8'}).trim();
+if(git(['rev-parse','HEAD'])!==pinned) throw new Error('Unexpected upstream revision. Run git submodule update --init --recursive.');
+if(git(['status','--porcelain','--untracked-files=no'])) throw new Error('Upstream contains tracked changes; use a clean pinned checkout.');
+const submodules=git(['submodule','status','--recursive']);
+if(submodules.split('\n').some(line=>/^[-+U]/.test(line)))throw new Error('Initialize pinned nested submodules.');
+try{await stat(target);throw new Error('Build workspace already exists. Remove .sako/studio manually to prepare a clean copy.');}catch(e){if(e.code!=='ENOENT')throw e;}
+const replacements=new Map();
+for(const [file,patch] of Object.entries(patches)) replacements.set(file,patch(await readFile(path.join(source,file),'utf8')));
+await mkdir(path.dirname(target),{recursive:true});
+await cp(source,target,{recursive:true,filter:p=>!['.git','node_modules','.next','dist','.env','.env.local'].includes(path.basename(p)) && !path.basename(p).startsWith('.env.')});
+for(const [file,content] of replacements)await writeFile(path.join(target,file),content);
+console.log('SAKO prepared from pinned upstream '+pinned+'; no inference calls made.');

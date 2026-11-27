@@ -1,32 +1,43 @@
-name: SAKO Foundation CI
+name: SAKO Creative Foundation
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: sako-ci-${{ github.ref }}
+  group: sako-creative-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  test:
+  foundation:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm run check
       - run: npm test
-      - name: Local HTTP smoke test
+      - run: npm run prepare
+      - name: Install upstream workspaces
+        run: npm --prefix .sako/studio install --no-audit --no-fund
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm --prefix .sako/studio run build:packages
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+      - name: Smoke test
         run: |
-          node src/server.mjs &
+          npm start > /tmp/sako.log 2>&1 &
           pid=$!
-          trap 'kill $pid' EXIT
-          for i in {1..20}; do
-            if curl -fsS http://127.0.0.1:4317/ > /tmp/sako.html; then break; fi
+          trap 'kill $pid || true' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:3000/studio > /tmp/studio.html; then break; fi
             sleep 1
           done
-          grep -q 'SAKO' /tmp/sako.html
-          curl -fsS -H 'X-Sako-Client: workspace' http://127.0.0.1:4317/api/status | grep -q '"mode":"observer"'
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4317/api/status)" = 403
+          grep -q 'SAKO' /tmp/studio.html || { cat /tmp/sako.log; exit 1; }

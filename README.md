@@ -1,37 +1,49 @@
-# SAKO — Autonomous Engineering OS
+# SAKO — Creative Intelligence Studio
 
-Think it. Build it. Ship it.
+**Imagine. Generate. Create.**
 
-## 0.1.0 Foundation
+SAKO is an independent creative studio built on the MIT-licensed [Open Generative AI](https://github.com/Anil-matcha/Open-Generative-AI) source (formerly referred to as Open Higgsfield AI). No affiliation with Higgsfield or upstream providers is implied.
 
-A dependency-free, local, single-operator engineering workspace for Node.js 22+. Real GitHub App installation repository discovery with read-only short-lived tokens, API quota visibility, and optional local Ollama planning. No GitHub writes, remote execution, production deployment or paid service provisioning. Checklist mode is explicitly non-AI.
+## Foundation 0.1.0
 
-## Run
+The upstream engine is included as a pinned Git submodule at `7746dd22068175ede684c455529bdd3d12a2f07d`. Nested modules provide the workflow, agent and design packages. SAKO's reproducible preparation script creates a separate branded build workspace; upstream history and license are retained.
 
-1. Install Node.js 22+.
-2. Create a GitHub App in your GitHub settings. Set repository Contents permission to Read-only (Metadata is mandatory). Install the app on selected repositories. Generate a private key and save it **outside this repository**.
-3. Copy .env.example to .env locally. Fill the App ID, installation ID and absolute path to the private key. Do not commit credentials.
-4. Run npm start and open http://127.0.0.1:4317.
-5. Optional: install Ollama locally, download a compatible model and set SAKO_MODEL to its name. Only the selected repository name and typed objective are sent to the local model; source code is not indexed yet.
-6. Run npm run check and npm test.
+The upstream includes image, video, cinema, audio, lip-sync, motion and workflow interfaces. Inclusion is not proof that each model works or is free. SAKO has not yet verified individual generation endpoints or model licenses.
 
-Local use only: server binds to loopback, checks Host/Origin and API header. This is **not** a multi-user authentication system. Do not expose it using a tunnel or public reverse proxy. No secrets are returned to the browser. Local OS access is the trust boundary.
+## Local setup
+
+Requires Git and Node.js 22+.
+
+```sh
+git clone --recurse-submodules https://github.com/MahirNFT/Sako.git
+cd Sako
+npm run setup
+npm run dev
+```
+
+Open http://127.0.0.1:3000. The upstream UI supports provider-key configuration; compatible local models may also be available. Do not enter a paid provider key unless you understand its billing. No account, paid white-label service or API key has been created by SAKO.
+
+To build and serve locally: npm run build, then npm start. Run npm test for overlay tests. To rebuild the overlay from scratch, remove the generated .sako/studio directory yourself and rerun setup.
+
+## Safety and release gates
+
+This is a local development foundation, not a public SaaS deployment. Do not expose the dev server publicly. Upstream provider calls and browser key persistence require a security and privacy review before public release. Public operation requires authentication, tenant isolation, server-side credentials, explicit spending consent, abuse prevention, consent for likeness/voice use, output provenance and appropriate content moderation. No claim of unlimited free inference.
+
+Use GitHub Actions for software builds and tests only, not GPU generation. Local inference requires compatible hardware and separately licensed models.
 
 ## Roadmap
 
-- 0.1: local workspace, GitHub read connection, planning, CI.
-- 0.2: repository context, isolated branches, validated patches, explicit approval, pull requests.
-- 0.3: sandboxed execution, tests, workflow monitoring and bounded repair.
-- 0.4: durable missions, agent orchestration and independent review.
-- 0.5: cloud connectors and resource budgets.
-- 0.6: secure multi-user backend, mobile clients and notifications.
-- 0.7: persistent project intelligence.
-- 0.8: verified deployment, safe incident recovery.
-- 0.9: team policies, commercial controls and auditability.
-- 1.0: security review and production acceptance.
+1. 0.1: upstream integration, SAKO identity, build verification.
+2. 0.2: image studio with verified local or authorized provider inference, budget controls.
+3. 0.3: video generation with durable jobs and progress.
+4. 0.4: cinema studio, shot planning, camera controls.
+5. 0.5: character consistency and consent workflows.
+6. 0.6: audio, voice and lip synchronization.
+7. 0.7: storyboard, timeline and movie export.
+8. 0.8: bounded creative agents and workflow orchestration.
+9. 0.9: mobile-first PWA, Android and secure backend.
+10. 1.0: production security, quality and commercial launch.
 
-Each milestone requires real tests and evidence. No free-tier evasion or automatic spending. No claim of autonomy before execution is implemented.
+## Attribution
 
-## Security
-
-Only install the GitHub App on repositories you authorize. Report vulnerabilities privately; never open an issue containing credentials. The repository is public; keep project secrets and private keys outside it.
+Original upstream copyright and MIT license are in LICENSE and upstream/LICENSE. Nested components retain their own licenses; audit those before redistribution. Original engineering workspace preserved on archive/engineering-foundation.

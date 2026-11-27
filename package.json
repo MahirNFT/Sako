@@ -1,5 +1,5 @@
 {
-  "name": "sako",
+  "name": "sako-creative-studio",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -7,8 +7,11 @@
     "node": ">=22"
   },
   "scripts": {
-    "start": "node --env-file-if-exists=.env src/server.mjs",
-    "test": "node --test",
-    "check": "node --check src/server.mjs && node --check src/core.mjs && node --check public/app.js"
+    "prepare": "node scripts/prepare.mjs",
+    "setup": "git submodule update --init --recursive && npm run prepare && npm --prefix .sako/studio install --no-audit --no-fund && npm --prefix .sako/studio run build:packages",
+    "dev": "npm --prefix .sako/studio run dev -- --hostname 127.0.0.1",
+    "build": "npm --prefix .sako/studio run build",
+    "start": "npm --prefix .sako/studio run start -- --hostname 127.0.0.1",
+    "test": "node --test test/*.test.mjs"
   }
 }

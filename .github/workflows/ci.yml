@@ -1,0 +1,32 @@
+name: SAKO Foundation CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: sako-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm run check
+      - run: npm test
+      - name: Local HTTP smoke test
+        run: |
+          node src/server.mjs &
+          pid=$!
+          trap 'kill $pid' EXIT
+          for i in {1..20}; do
+            if curl -fsS http://127.0.0.1:4317/ > /tmp/sako.html; then break; fi
+            sleep 1
+          done
+          grep -q 'SAKO' /tmp/sako.html
+          curl -fsS -H 'X-Sako-Client: workspace' http://127.0.0.1:4317/api/status | grep -q '"mode":"observer"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4317/api/status)" = 403

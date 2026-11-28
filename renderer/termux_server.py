@@ -99,6 +99,19 @@ def fetch_clip(query, ratio, destination):
             if total>MAX_FILE: raise RuntimeError("Stock clip too large")
             out.write(chunk)
 
+def validate_artifact(folder, name, stream_types=()):
+    p=folder/name
+    if p.is_symlink() or not p.is_file() or not 0<p.stat().st_size<=100*1024*1024:
+        raise RuntimeError("Missing, empty or oversized output")
+    if name.endswith(".srt"):
+        if p.stat().st_size>2*1024*1024 or not re.search(r"\d{2}:\d{2}:\d{2},\d{3}\s+-->\s+\d{2}:\d{2}:\d{2},\d{3}",p.read_text(encoding="utf-8")):
+            raise RuntimeError("Invalid subtitles")
+        return
+    data=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration:stream=codec_type","-of","json",name],cwd=folder,timeout=20,text=True))
+    duration=float(data["format"]["duration"])
+    if not 0<duration<86400 or not set(stream_types).issubset({s.get("codec_type") for s in data.get("streams",[])}):
+        raise RuntimeError("Invalid media streams")
+
 def render(jid, mode, body):
     global ACTIVE
     folder=ROOT/jid
@@ -147,6 +160,9 @@ def render(jid, mode, body):
         for name in MIMES:
             p=folder/name
             if p.exists() and p.stat().st_size>100*1024*1024: raise RuntimeError("Output exceeds size limit")
+        if mode in ("audio","videos"): validate_artifact(folder,"narration.mp3",("audio",))
+        if mode in ("subtitle","videos"): validate_artifact(folder,"captions.srt")
+        if mode=="videos": validate_artifact(folder,"video.mp4",("video","audio"))
         update(jid,state=1,progress=100,**result)
     except Exception as e:
         update(jid,state=-1,error="Rendering failed; check phone terminal.")

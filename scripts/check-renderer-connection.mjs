@@ -11,15 +11,18 @@ async function probe(label,target,opts,expected){
   catch(e){console.log(label+' attempt '+attempt+': network or timeout error ('+(e.name==='TimeoutError'?'timeout':'connection')+').');if(attempt===3)throw Error(label+' unreachable');await new Promise(r=>setTimeout(r,3000));continue;}
   console.log(label+' attempt '+attempt+': HTTP '+r.status);
   if(r.status===expected)return r;
-  await r.body?.cancel();
+  if(label==='SAKO gateway check'){
+   // Log only a predefined, credential-free diagnostic, never arbitrary response content.
+   try{const d=await r.json();const msg=d?.error;const m=typeof msg==='string'&&msg.match(/^Renderer HTTP (\d{3})$/);if(m)console.log('Gateway upstream HTTP '+m[1]);else if(msg==='Renderer unavailable or invalid response. Check the private service.')console.log('Gateway could not complete upstream fetch or decode its response.');else console.log('Gateway returned a different error response.');}catch{console.log('Gateway response was not JSON.');}
+  }else await r.body?.cancel();
   if(!transient.has(r.status)||attempt===3)throw Error(label+' returned HTTP '+r.status+', expected '+expected);
   await new Promise(r=>setTimeout(r,3000));
  }
 }
 try{
- const denied=await probe('Anonymous tunnel check',path,{},401);await denied.body?.cancel();
+ const denied=await probe('Anonymous relay check',path,{},401);await denied.body?.cancel();
  console.log('PASS: remote renderer rejects anonymous requests.');
- const allowed=await probe('Authenticated tunnel check',path,{headers:{'x-api-key':key.trim()}},200);
+ const allowed=await probe('Authenticated relay check',path,{headers:{'x-api-key':key.trim()}},200);
  if((await allowed.json()).status!==200)throw Error('Renderer response invalid.');
  console.log('PASS: remote renderer accepts private key.');
  const origin='https://sako.eddieaman475.workers.dev';

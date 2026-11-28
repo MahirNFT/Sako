@@ -50,6 +50,7 @@ jobs:
           npm pkg set 'devDependencies.vite=8.3.0' 'devDependencies.@vitejs/plugin-react=6.3.0' 'dependencies.vinext=1.4.7' 'devDependencies.@babel/core=^7.29.0' 'devDependencies.@babel/plugin-transform-runtime=^7.29.0'
           npm install --no-audit --no-fund
           npm ls vite vinext @vitejs/plugin-react --depth=0
+          node ../../scripts/configure-worker-routing.mjs cloudflare.config.ts
       - name: Build and validate Worker
         working-directory: .sako/studio
         run: |

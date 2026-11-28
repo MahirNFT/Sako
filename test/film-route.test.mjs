@@ -24,3 +24,5 @@ test('remembered device uses signed HttpOnly cookie without renderer or raw owne
 });
 
 test('local footage requires no stock keywords or API',()=>{const j=buildJob({mode:'videos',script:'Hello',subject:'My clip',voice:'en-US-GuyNeural',source:'local'});assert.equal(j.body.video_source,'local');assert.deepEqual(j.body.video_terms,[]);});
+
+test('gateway normalizes renderer credentials and reports upstream status without leaking secrets',async()=>{const e={...env,MPT_RENDERER_URL:'  '+env.MPT_RENDERER_URL+'\n',MPT_RENDERER_KEY:env.MPT_RENDERER_KEY+'\n'};const f=async(url,opts)=>{assert.equal(url.href,'https://renderer.example/api/v1/tasks');assert.equal(opts.headers['x-api-key'],env.MPT_RENDERER_KEY);return Response.json({status:503,data:{error:'offline'}},{status:503});};const res=await handleFilm(req({action:'check'}),e,f);assert.equal(res.status,502);assert.deepEqual(await res.json(),{error:'Renderer HTTP 503'});});

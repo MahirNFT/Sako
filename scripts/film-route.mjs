@@ -68,10 +68,11 @@ export async function handleFilm(request,env,fetchImpl=fetch){
  if(input.action==='login'){if(!bearerOK)return json({error:'Owner access code required for sign-in.'},401);return sessionReply({signedIn:true},await createSession(env.SAKO_ACCESS_KEY),SESSION_AGE);}
  if(input.action==='session')return json({signedIn:true});
  if(input.action==='logout')return sessionReply({signedIn:false},'',0);
- if(!env.MPT_RENDERER_URL||!env.MPT_RENDERER_KEY)return json({error:'Renderer not connected. Start the private MoneyPrinterTurbo runtime first.'},503);
- let base;try{base=new URL(env.MPT_RENDERER_URL);if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash||base.pathname!=='/'||env.MPT_RENDERER_KEY.length<24)throw Error();}catch{return json({error:'Renderer configuration invalid.'},503);}
- const call=async(path,body)=>fetchImpl(new URL('/api/v1/'+path,base),{method:body?'POST':'GET',headers:{'x-api-key':env.MPT_RENDERER_KEY,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(25000)});
- const get=async(path,body)=>{const r=await call(path,body);if(!r.ok)throw Error('Renderer HTTP '+r.status);const d=await r.json();if(d.status!==200||!d.data)throw Error('Invalid renderer response');return d.data;};
+ const rendererURL=env.MPT_RENDERER_URL?.trim(),rendererKey=env.MPT_RENDERER_KEY?.trim();
+ if(!rendererURL||!rendererKey)return json({error:'Renderer not connected. Start the private MoneyPrinterTurbo runtime first.'},503);
+ let base;try{base=new URL(rendererURL);if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash||base.pathname!=='/'||rendererKey.length<24)throw Error();}catch{return json({error:'Renderer configuration invalid.'},503);}
+ const call=async(path,body)=>fetchImpl(new URL('/api/v1/'+path,base),{method:body?'POST':'GET',headers:{'x-api-key':rendererKey,'User-Agent':'SAKO-Film-Gateway/1.0',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(25000)});
+ const get=async(path,body)=>{const r=await call(path,body);if(!r.ok){const status=r.status;await r.body?.cancel();throw Error('Renderer HTTP '+status);}const d=await r.json();if(d.status!==200||!d.data)throw Error('Invalid renderer response');return d.data;};
  try{
  if(input.action==='check'){const d=await get('tasks');const c=d.capabilities;return json({connected:true,...(c?.native===true?{capabilities:{native:true,local:c.local===true,pexels:c.pexels===true,pixabay:false,quality:'720p'}}:{})});}
  if(input.action==='start'){

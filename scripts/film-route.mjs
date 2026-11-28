@@ -45,6 +45,22 @@ export async function handleFilm(request,env,fetchImpl=fetch){
  if(input.action==='login'){if(!bearerOK)return json({error:'Owner access code required for sign-in.'},401);return sessionReply({signedIn:true},await createSession(env.SAKO_ACCESS_KEY),SESSION_AGE);}
  if(input.action==='session')return json({signedIn:true});
  if(input.action==='logout')return sessionReply({signedIn:false},'',0);
+ // Private owner-only device provisioning. Never return the renderer secret in plaintext.
+ if(input.action==='provision-renderer'){
+  if(!sessionOK)return json({error:'Sign in to SAKO on this device first.'},401);
+  if(request.headers.get('x-sako-provision')!=='android-v1')return json({error:'Invalid provisioning request.'},400);
+  const key=env.MPT_RENDERER_KEY?.trim(),url=env.MPT_RENDERER_URL?.trim();
+  if(!key||! /^[A-Za-z0-9_-]{32,128}$/.test(key)||!['https://sako-render-agent.eddieaman475.workers.dev','https://sako-render-agent.eddieaman475.workers.dev/'].includes(url))return json({error:'Private renderer pairing is not configured.'},503);
+  const jwk=input.publicKey;
+  if(!jwk||jwk.kty!=='RSA'||jwk.e!=='AQAB'||typeof jwk.n!=='string'||! /^[A-Za-z0-9_-]{342}$/.test(jwk.n))return json({error:'Invalid device public key.'},400);
+  try{
+   const publicKey=await crypto.subtle.importKey('jwk',{kty:'RSA',n:jwk.n,e:'AQAB',ext:true},{name:'RSA-OAEP',hash:'SHA-256'},false,['encrypt']);
+   if(publicKey.algorithm.modulusLength!==2048)return json({error:'Invalid device key length.'},400);
+   const encrypted=await crypto.subtle.encrypt({name:'RSA-OAEP'},publicKey,new TextEncoder().encode(key));
+   return json({version:1,algorithm:'RSA-OAEP-256',envelope:btoa(String.fromCharCode(...new Uint8Array(encrypted)))});
+  }catch{return json({error:'Device provisioning failed.'},400);}
+ }
+
  const rendererURL=env.MPT_RENDERER_URL?.trim(),rendererKey=env.MPT_RENDERER_KEY?.trim();
  if(!rendererURL||!rendererKey)return json({error:'Renderer not connected. Start the private MoneyPrinterTurbo runtime first.'},503);
  let base;try{base=new URL(rendererURL);if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash||base.pathname!=='/'||rendererKey.length<24)throw Error();}catch{return json({error:'Renderer configuration invalid.'},503);}

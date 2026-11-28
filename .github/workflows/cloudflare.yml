@@ -105,6 +105,11 @@ jobs:
           SAKO_ACCESS_KEY: ${{ secrets.SAKO_ACCESS_KEY }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node scripts/check-advanced-image.mjs
+      - name: Verify secure Android provisioning
+        env:
+          SAKO_ACCESS_KEY: ${{ secrets.SAKO_ACCESS_KEY }}
+          MPT_RENDERER_KEY: ${{ secrets.MPT_RENDERER_KEY }}
+        run: node scripts/check-device-provisioning.mjs
       - name: Verify authenticated relay and queue integration
         env:
           MPT_RENDERER_URL: ${{ secrets.MPT_RENDERER_URL }}

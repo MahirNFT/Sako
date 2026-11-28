@@ -1,6 +1,58 @@
-const $=id=>document.getElementById(id);const status=t=>{$('status').textContent=t;};let busy=false,timer=null;const fields=['mode','subject','terms','script','voice','captionPosition','captionMode','captionAnimation','source','aspect','fit','motion','transition'];const numeric=['speed','volume','fontSize','clipDuration','clipSpeed'];function setBusy(v){busy=v;for(const id of ['check','start','refresh'])$(id).disabled=v;}
-async function call(input,download=false){const r=await fetch('/api/sako/film',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+$('key').value},body:JSON.stringify(input),cache:'no-store',signal:AbortSignal.timeout(download?120000:35000)});if(!r.ok){let msg='Request failed ('+r.status+')';try{msg=(await r.json()).error||msg;}catch{}throw Error(msg);}return download?r.blob():r.json();}
-function updateMode(){const video=$('mode').value==='videos';$('topic').hidden=!video;$('editing').hidden=!video;} $('mode').addEventListener('change',updateMode);updateMode();
-$('check').addEventListener('click',async()=>{if(busy)return;setBusy(true);try{await call({action:'check'});status('Renderer connected.');}catch(e){status(e.message);}finally{setBusy(false);}});
-async function refresh(){if(busy||!$('task').value)return;clearTimeout(timer);setBusy(true);try{const data=await call({action:'status',taskId:$('task').value});$('progress').value=data.progress;status(data.state+' · '+data.progress+'%');$('files').replaceChildren();for(const name of data.files){const button=document.createElement('button');button.textContent='Download '+name;button.type='button';button.addEventListener('click',async()=>{if(busy)return;setBusy(true);try{const blob=await call({action:'download',taskId:data.taskId,file:name},true);const link=document.createElement('a');const url=URL.createObjectURL(blob);link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}catch(e){status(e.message);}finally{setBusy(false);}});$('files').append(button);}if(data.state==='processing')timer=setTimeout(refresh,5000);}catch(e){status(e.message);}finally{setBusy(false);}}
-$('refresh').addEventListener('click',refresh);$('form').addEventListener('submit',async e=>{e.preventDefault();if(busy)return;clearTimeout(timer);setBusy(true);$('files').replaceChildren();$('progress').value=0;status('Submitting production job…');let started=false;try{const input={action:'start',confirm:$('confirm').checked,captions:$('captions').checked};for(const k of fields)input[k]=$(k).value;for(const k of numeric)input[k]=Number($(k).value);const d=await call(input);$('task').value=d.taskId;status('Job accepted by renderer.');started=true;}catch(e){status(e.message);}finally{setBusy(false);if(started)refresh();}});window.addEventListener('pagehide',()=>{$('key').value='';clearTimeout(timer);});
+const $=id=>document.getElementById(id);
+const status=t=>{$('status').textContent=t;};
+const fields=['mode','subject','terms','script','voice','captionPosition','captionMode','captionAnimation','source','aspect','fit','motion','transition'];
+const numeric=['speed','volume','fontSize','clipDuration','clipSpeed'];
+let busy=false,timer=null,active=null,running=false,blocked=false,serial=0;
+const queue=[],history=[];
+const panel=document.createElement('section');panel.className='panel';
+const heading=document.createElement('h2');heading.textContent='Production queue';panel.append(heading);
+const note=document.createElement('p');note.textContent='Add different briefs, then run them one at a time. No daily SAKO job cap. Keep this tab open; the queue is not stored. Provider quotas and renderer resources still apply.';panel.append(note);
+function button(label,fn){const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=label;b.addEventListener('click',fn);return b;}
+const add=button('Add current brief to queue',()=>{if(!$('form').reportValidity())return;queue.push({number:++serial,input:brief()});paint();});
+const run=button('Run / resume queue',()=>{if(busy||active||blocked||!queue.length||!$('key').value)return;running=true;next();});
+const pause=button('Pause after current job',()=>{running=false;paint();});
+const clear=button('Clear waiting jobs',()=>{queue.length=0;running=false;paint();});
+const listing=document.createElement('div'),results=document.createElement('div');
+panel.append(add,run,pause,clear,listing,results);$('form').after(panel);
+function paint(){
+ add.disabled=busy;run.disabled=busy||!!active||blocked||!queue.length||running;
+ pause.disabled=!running;clear.disabled=!queue.length;
+ $('start').disabled=busy||!!active||blocked||running||!!queue.length;
+ $('check').disabled=busy;$('refresh').disabled=busy;
+ $('task').readOnly=!!active;
+ listing.textContent=queue.length+' waiting · '+history.length+' finished or unresolved'+(active?' · rendering job '+active.number:'')+(blocked?' · submission outcome uncertain; check renderer before continuing':'');
+ results.replaceChildren();
+ for(const job of history){const row=document.createElement('div');const p=document.createElement('p');p.textContent='Job '+job.number+' · '+job.state+(job.id?' · '+job.id:'');row.append(p);
+ for(const name of job.files||[])row.append(button('Download '+name,()=>download(job.id,name)));
+ if(job.id)row.append(button('Copy task ID',async()=>{try{await navigator.clipboard.writeText(job.id);}catch{status('Task ID: '+job.id);}}));
+ results.append(row);}
+}
+function brief(){const input={action:'start',confirm:$('confirm').checked,captions:$('captions').checked};for(const k of fields)input[k]=$(k).value;for(const k of numeric)input[k]=Number($(k).value);return input;}
+async function call(input,download=false){
+ const r=await fetch('/api/sako/film',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+$('key').value},body:JSON.stringify(input),cache:'no-store',signal:AbortSignal.timeout(download?120000:35000)});
+ if(!r.ok){let msg='Request failed ('+r.status+')';try{msg=(await r.json()).error||msg;}catch{}const e=Error(msg);e.http=r.status;throw e;}return download?r.blob():r.json();
+}
+async function download(id,name){try{const blob=await call({action:'download',taskId:id,file:name},true);const link=document.createElement('a');const url=URL.createObjectURL(blob);link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}catch(e){status(e.message);}}
+function updateMode(){const video=$('mode').value==='videos';$('topic').hidden=!video;$('editing').hidden=!video;}
+$('mode').addEventListener('change',updateMode);updateMode();
+$('check').addEventListener('click',async()=>{if(busy)return;busy=true;paint();try{await call({action:'check'});status('Renderer connected.');}catch(e){status(e.message);}finally{busy=false;paint();}});
+async function next(){
+ if(busy||active||blocked||!running||!queue.length){if(!queue.length)running=false;paint();return;}
+ const job=queue.shift();busy=true;paint();$('progress').value=0;$('files').replaceChildren();$('task').value='';status('Submitting job '+job.number+'…');
+ try{const d=await call(job.input);job.id=d.taskId;active=job;$('task').value=d.taskId;status('Job accepted by renderer.');}
+ catch(e){running=false;const rejected=[400,401,403,415,503].includes(e.http);if(rejected){queue.unshift(job);}else{blocked=true;history.push({...job,state:'submission unconfirmed; inspect renderer before retrying'});}status(e.message+' — queue paused.');}
+ finally{busy=false;paint();if(active)refresh();}
+}
+async function refresh(){
+ if(busy||!$('task').value)return;clearTimeout(timer);busy=true;paint();let again=false,advance=false;
+ try{const id=$('task').value;const data=await call({action:'status',taskId:id});$('progress').value=data.progress;status(data.state+' · '+data.progress+'%');$('files').replaceChildren();
+ for(const name of data.files)$('files').append(button('Download '+name,()=>download(id,name)));
+ if(data.state==='processing'){if(!active){active={number:++serial,id};}again=true;}
+ else if(active&&active.id===id){history.push({number:active.number,id,state:data.state,files:data.files});active=null;if(data.state!=='completed')running=false;advance=running;}
+ }catch(e){running=false;status(e.message+' — queue paused; refresh the current task to resolve.');}
+ finally{busy=false;paint();if(again)timer=setTimeout(refresh,5000);else if(advance)next();}
+}
+$('refresh').addEventListener('click',refresh);
+$('form').addEventListener('submit',e=>{e.preventDefault();if(busy||active||blocked||running||queue.length)return;queue.push({number:++serial,input:brief()});running=true;next();});
+window.addEventListener('pagehide',()=>{$('key').value='';clearTimeout(timer);running=false;});
+paint();

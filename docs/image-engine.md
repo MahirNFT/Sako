@@ -1,0 +1,3 @@
+# SAKO Image Engine
+
+The customer-facing brand is SAKO Image Engine. The current inference model is Black Forest Labs FLUX.2 [klein] 4B, served by Cloudflare Workers AI (`@cf/black-forest-labs/flux-2-klein-4b`). SAKO does not own or train the underlying model. Model identifiers remain available in the backend response and implementation for technical transparency. See https://developers.cloudflare.com/workers-ai/models/flux-2-klein-4b/ and https://bfl.ai/ for provider details and applicable terms. This branding change does not modify the inference route, owner authorization, or plan requirements. Future quality modes require live testing, cost verification, and applicable license review.

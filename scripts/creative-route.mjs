@@ -15,15 +15,29 @@ export async function handleCreative(request,env){
  if(!(bearer&&await equal(auth.slice(7),env.SAKO_ACCESS_KEY))&&!await validSession(request,env.SAKO_ACCESS_KEY))return reply({error:'Owner session expired or invalid.'},401);
  if(!env.AI)return reply({error:'SAKO AI engine is not configured.'},503);
  if(!(request.headers.get('content-type')||'').startsWith('application/json'))return reply({error:'JSON required.'},415);
- let input;try{const reader=request.body.getReader();let size=0,raw='';const decoder=new TextDecoder();try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>16000){await reader.cancel();return reply({error:'Brief too large.'},413);}raw+=decoder.decode(value,{stream:true});}raw+=decoder.decode();input=JSON.parse(raw);}finally{reader.releaseLock();}}catch{return reply({error:'Invalid request.'},400);}
+ let input;try{const reader=request.body.getReader();let size=0,raw='';const decoder=new TextDecoder();try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>42000){await reader.cancel();return reply({error:'Brief too large.'},413);}raw+=decoder.decode(value,{stream:true});}raw+=decoder.decode();input=JSON.parse(raw);}finally{reader.releaseLock();}}catch{return reply({error:'Invalid request.'},400);}
  if(!input||!Object.hasOwn(instructions,input.mode)||typeof input.prompt!=='string'||!input.prompt.trim()||input.prompt.length>3000||input.confirmFreePlan!==true)return reply({error:'Choose a task, enter a brief of up to 3000 characters and confirm free-plan use.'},400);
+ const context=input.history??[];
+ if(!Array.isArray(context)||context.length>4||context.length%2||context.some((m,i)=>!m||m.role!==(i%2?'assistant':'user')||typeof m.content!=='string'||!m.content.trim()||m.content.length>3500)||context.reduce((n,m)=>n+m.content.length,0)>6500)return reply({error:'Conversation context is too large. Start a new chat.',code:'CONTEXT_LIMIT'},400);
+ const messages=[{role:'system',content:instructions[input.mode]+' Respond in the language requested by the user, including natural Amharic when requested. Write the actual requested creative work immediately, without analysis or reasoning. Keep the response complete and concise. Use readable headings, paragraphs and dialogue.'},...context.map(m=>({role:m.role,content:m.content})),{role:'user',content:input.prompt.trim()}];
  try{
-  const data=await env.AI.run(MODEL,{messages:[{role:'system',content:instructions[input.mode]+' Respond in the requested language, including Amharic. Return only the requested creative text, not reasoning.'},{role:'user',content:input.prompt.trim()}],max_completion_tokens:1200,temperature:0.7,stream:false});
-  const output=typeof data?.response==='string'?data.response:data?.choices?.[0]?.message?.content;
-  if(typeof output!=='string'||!output.trim())return reply({error:'AI returned no usable text. Try a shorter brief.',code:'EMPTY_OUTPUT'},502);
-  return reply({output:output.trim().slice(0,12000),model:MODEL});
+  for(let attempt=0;attempt<2;attempt++){
+   const data=await env.AI.run(MODEL,{messages,max_completion_tokens:attempt?3200:2400,chat_template_kwargs:{enable_thinking:false},temperature:attempt?0.4:0.7,stream:false});
+   const output=extractCreativeText(data);
+   if(output)return reply({output:output.slice(0,12000),model:MODEL,truncated:data?.choices?.[0]?.finish_reason==='length'||output.length>12000});
+   // Retry only a completed, empty non-refusal response. Never retry transport, quota or refusal failures.
+   const reason=data?.choices?.[0]?.finish_reason;
+   if(reason==='content_filter'||data?.choices?.[0]?.message?.refusal)return reply({error:'The AI could not fulfill this request. Revise your brief.',code:'REFUSED'},422);
+  }
+  return reply({error:'The AI completed without returning a script. Your brief is preserved; try again or start a new conversation.',code:'EMPTY_OUTPUT'},502);
  }catch(e){
   const quota=/quota|neuron|rate.limit|daily.limit|1031|429/i.test(String(e?.message||''));
-  return reply({error:quota?'Cloudflare AI daily quota reached. No paid fallback attempted.':'Cloudflare creative inference failed. Try again later.',code:quota?'QUOTA':'AI_INFERENCE'},quota?429:502);
+  return reply({error:quota?'Daily AI quota or capacity reached. Try again later; no paid fallback was attempted.':'SAKO AI could not complete the request. Your brief is preserved.',code:quota?'QUOTA':'AI_INFERENCE'},quota?429:502);
  }
+}
+export function extractCreativeText(data){
+ const text=v=>typeof v==='string'?v:Array.isArray(v)?v.filter(p=>p&&['text','output_text'].includes(p.type)&&typeof p.text==='string').map(p=>p.text).join(''):'';
+ const candidates=[data?.choices?.[0]?.message?.content,data?.response,data?.result?.response,data?.result?.choices?.[0]?.message?.content];
+ for(const candidate of candidates){const output=text(candidate).replace(/<think>[\s\S]*?<\/think>/gi,'').replace(/<think>[\s\S]*$/gi,'').trim();if(output)return output;}
+ return '';
 }

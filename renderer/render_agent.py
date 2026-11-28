@@ -20,10 +20,14 @@ OPENER=urllib.request.build_opener(NoRedirect())
 KEY=(ROOT/"renderer.key").read_text().strip()
 AGENT=hashlib.sha256(("sako-agent-v1:"+KEY).encode()).hexdigest()
 def req(url,key,body=None,method=None,headers=None):
-    h={"x-api-key":key,**(headers or {})}
+    h={"x-api-key":key,"User-Agent":"SAKO-Render-Agent/1.0",**(headers or {})}
     if isinstance(body,dict):body=json.dumps(body).encode();h["Content-Type"]="application/json"
-    with OPENER.open(urllib.request.Request(url,data=body,headers=h,method=method),timeout=30) as r:
-        return json.load(r)["data"]
+    try:
+        with OPENER.open(urllib.request.Request(url,data=body,headers=h,method=method),timeout=30) as r:
+            return json.load(r)["data"]
+    except urllib.error.HTTPError as e:
+        print("Connection stage:", "local renderer" if url.startswith(LOCAL) else "cloud relay", "HTTP", e.code, "content type:", e.headers.get("Content-Type","unknown"), flush=True)
+        raise
 def cloud(path,body=None,method=None,headers=None):return req(CLOUD+"/agent/"+path,AGENT,body,method,headers)
 def local(path,body=None):return req(LOCAL+path,KEY,body)
 def store(data):

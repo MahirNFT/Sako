@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Experimental single-device renderer. Bind to loopback; never expose a raw port."""
+import argparse
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.parse import urlencode, urlsplit
+
+ROOT = Path.home() / ".sako-renderer-native"
+VOICES = {"en-US-JennyNeural", "en-US-GuyNeural", "am-ET-MekdesNeural", "am-ET-AmehaNeural"}
+MIMES = {"narration.mp3": "audio/mpeg", "captions.srt": "application/x-subrip", "video.mp4": "video/mp4"}
+JOBS = {}
+LOCK = threading.Lock()
+ACTIVE = False
+KEY = ""
+PEXELS = ""
+MAX_FILE = 40 * 1024 * 1024
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+OPENER = build_opener(NoRedirect())
+
+def secret():
+    ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = ROOT / "renderer.key"
+    if not path.exists():
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.write(secrets.token_urlsafe(32))
+    key = path.read_text().strip()
+    if len(key) < 32:
+        raise RuntimeError("Invalid private renderer key")
+    return key
+
+def execute(args, cwd, timeout=240):
+    subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, check=True, timeout=timeout)
+
+def update(jid, **values):
+    with LOCK:
+        JOBS[jid].update(values)
+
+def validate(mode, body):
+    if not isinstance(body, dict):
+        raise ValueError("Invalid job")
+    script = body.get("video_script")
+    if not isinstance(script, str) or not script.strip() or len(script) > 1200:
+        raise ValueError("Use a script of 1 to 1200 characters on Android.")
+    voice = body.get("voice_name")
+    if voice not in VOICES:
+        raise ValueError("Unsupported voice")
+    if mode == "videos":
+        if body.get("video_source") != "pexels" or not PEXELS:
+            raise ValueError("Configure a Pexels API key on the phone for video jobs.")
+        terms = body.get("video_terms")
+        if not isinstance(terms, list) or not terms or not isinstance(terms[0], str) or not 1 <= len(terms[0]) <= 80:
+            raise ValueError("Enter a stock footage keyword.")
+        if body.get("video_aspect") not in {"9:16","16:9","1:1"}:
+            raise ValueError("Unsupported format")
+    return body
+
+def fetch_clip(query, ratio, destination):
+    orientation = {"9:16":"portrait","16:9":"landscape","1:1":"square"}[ratio]
+    url = "https://api.pexels.com/videos/search?" + urlencode({"query":query,"orientation":orientation,"per_page":5,"size":"medium"})
+    with OPENER.open(Request(url,headers={"Authorization":PEXELS}),timeout=20) as r:
+        data = json.loads(r.read(2_000_000))
+    candidates = []
+    for v in data.get("videos", []):
+        for f in v.get("video_files", []):
+            link = f.get("link","")
+            u = urlsplit(link)
+            if u.scheme == "https" and u.hostname in {"videos.pexels.com","www.pexels.com","player.vimeo.com","images.pexels.com"} and not u.username and not u.password and u.port in (None,443) and f.get("file_type") == "video/mp4":
+                w,h = f.get("width") or 0,f.get("height") or 0
+                if 0 < w <= 1920 and 0 < h <= 1920:
+                    candidates.append((abs(w*h-720*1280), link))
+    if not candidates:
+        raise RuntimeError("No supported stock clip found")
+    with OPENER.open(Request(min(candidates)[1]),timeout=25) as r, destination.open("wb") as out:
+        total=0
+        while True:
+            chunk=r.read(65536)
+            if not chunk: break
+            total+=len(chunk)
+            if total>MAX_FILE: raise RuntimeError("Stock clip too large")
+            out.write(chunk)
+
+def render(jid, mode, body):
+    global ACTIVE
+    folder=ROOT/jid
+    try:
+        folder.mkdir(mode=0o700)
+        script=body["video_script"]
+        (folder/"script.txt").write_text(script,encoding="utf-8")
+        rate=body.get("voice_rate",1)
+        volume=body.get("voice_volume",1)
+        rate=max(.8,min(1.3,float(rate))) if isinstance(rate,(int,float)) else 1
+        volume=max(0,min(1,float(volume))) if isinstance(volume,(int,float)) else 1
+        execute([sys.executable,"-m","edge_tts","--file","script.txt","--voice",body["voice_name"],
+                 "--rate=%+d%%"%round((rate-1)*100),"--volume=%+d%%"%round((volume-1)*100),
+                 "--write-media","narration.mp3","--write-subtitles","captions.srt"],folder,100)
+        if not (folder/"narration.mp3").stat().st_size: raise RuntimeError("Empty narration")
+        update(jid,progress=35)
+        result={"audio_file":"/tasks/"+jid+"/narration.mp3","subtitle_path":"/tasks/"+jid+"/captions.srt"}
+        if mode=="videos":
+            duration=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1","narration.mp3"],cwd=folder,timeout=20,text=True))
+            if not 0<duration<=60: raise RuntimeError("Narration exceeds 60 seconds")
+            fetch_clip(body["video_terms"][0],body["video_aspect"],folder/"stock.mp4")
+            update(jid,progress=60)
+            w,h={"9:16":(720,1280),"16:9":(1280,720),"1:1":(720,720)}[body["video_aspect"]]
+            if body.get("video_fit_mode")=="contain":
+                vf=f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
+            else:
+                vf=f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+            vf+=",setsar=1,fps=24"
+            # Captions are exported separately; burn-in, transitions and multiple clips are not implemented.
+            execute(["ffmpeg","-hide_banner","-loglevel","error","-y","-stream_loop","-1","-i","stock.mp4","-i","narration.mp3",
+                     "-map","0:v:0","-map","1:a:0","-vf",vf,"-filter_threads","1","-t",str(duration),"-c:v","libx264",
+                     "-preset","ultrafast","-threads","2","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart","video.mp4"],folder)
+            result["videos"]=["/tasks/"+jid+"/video.mp4"]
+            (folder/"stock.mp4").unlink(missing_ok=True)
+        if mode=="audio": result.pop("subtitle_path",None)
+        if mode=="subtitle": result.pop("audio_file",None)
+        for name in MIMES:
+            p=folder/name
+            if p.exists() and p.stat().st_size>100*1024*1024: raise RuntimeError("Output exceeds size limit")
+        update(jid,state=1,progress=100,**result)
+    except Exception as e:
+        update(jid,state=-1,error="Rendering failed; check phone terminal.")
+        print("Job failed:",jid,type(e).__name__,flush=True)
+    finally:
+        with LOCK: ACTIVE=False
+
+class Handler(BaseHTTPRequestHandler):
+    timeout=15
+    def log_message(self,*args): pass
+    def send_json(self,data,status=200):
+        raw=json.dumps({"status":status,"data":data}).encode()
+        self.send_response(status);self.send_header("Content-Type","application/json");self.send_header("Cache-Control","no-store")
+        self.send_header("Content-Length",str(len(raw)));self.end_headers();self.wfile.write(raw)
+    def auth(self):
+        supplied=self.headers.get("x-api-key","")
+        if len(supplied)>256 or not hmac.compare_digest(supplied.encode(),KEY.encode()):
+            self.send_json({"error":"Unauthorized"},401);return False
+        return True
+    def do_GET(self):
+        if not self.auth():return
+        if self.path=="/api/v1/tasks":
+            with LOCK: data={"tasks":[dict(j) for j in JOBS.values()]}
+            return self.send_json(data)
+        match=re.fullmatch(r"/api/v1/tasks/([a-f0-9-]{36})",self.path)
+        if match:
+            with LOCK: data=dict(JOBS.get(match[1],{}))
+            return self.send_json(data or {"error":"Not found"},200 if data else 404)
+        match=re.fullmatch(r"/api/v1/download/([a-f0-9-]{36})/([a-z.0-9]+)",self.path)
+        if match:
+            jid,name=match.groups()
+            with LOCK: job=dict(JOBS.get(jid,{}))
+            expected="/tasks/"+jid+"/"+name
+            allowed=[job.get("audio_file"),job.get("subtitle_path"),*job.get("videos",[])]
+            p=ROOT/jid/name
+            if name in MIMES and job.get("state")==1 and expected in allowed and p.is_file():
+                self.send_response(200);self.send_header("Content-Type",MIMES[name]);self.send_header("Content-Length",str(p.stat().st_size));self.send_header("Cache-Control","no-store");self.end_headers()
+                with p.open("rb") as f:shutil.copyfileobj(f,self.wfile)
+                return
+        self.send_json({"error":"Not found"},404)
+    def do_POST(self):
+        global ACTIVE
+        if not self.auth():return
+        modes={"/api/v1/audio":"audio","/api/v1/subtitle":"subtitle","/api/v1/videos":"videos"}
+        mode=modes.get(self.path)
+        if not mode:return self.send_json({"error":"Not found"},404)
+        try:
+            n=int(self.headers.get("Content-Length","0"))
+            if not 0<n<=20000:raise ValueError()
+            body=validate(mode,json.loads(self.rfile.read(n)))
+        except (ValueError,TypeError):
+            return self.send_json({"error":"Invalid or unsupported job. Check script, voice and stock settings."},400)
+        with LOCK:
+            if ACTIVE or len(JOBS)>=20 or shutil.disk_usage(ROOT).free<1024**3:
+                return self.send_json({"error":"Phone is busy or local storage limit reached"},429)
+            ACTIVE=True;jid=str(uuid.uuid4());JOBS[jid]={"task_id":jid,"state":4,"progress":5}
+        threading.Thread(target=render,args=(jid,mode,body),daemon=True).start()
+        self.send_json({"task_id":jid})
+
+def main():
+    global KEY,PEXELS
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--check",action="store_true",help="Check the local environment without starting a server")
+    args=parser.parse_args()
+    KEY=secret()
+    p=ROOT/"pexels.key"
+    PEXELS=p.read_text().strip() if p.is_file() else ""
+    for program in ("ffmpeg","ffprobe"):
+        if not shutil.which(program):raise SystemExit(program+" missing")
+    import edge_tts
+    if args.check:
+        print("SAKO native renderer environment ready. Private key saved locally.");return
+    print("SAKO renderer listening on 127.0.0.1:8080 (private)",flush=True)
+    print("Video stock configured:",bool(PEXELS),flush=True)
+    ThreadingHTTPServer(("127.0.0.1",8080),Handler).serve_forever()
+if __name__=="__main__":main()

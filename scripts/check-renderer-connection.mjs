@@ -1,32 +1,17 @@
 const {MPT_RENDERER_URL:url,MPT_RENDERER_KEY:key,SAKO_ACCESS_KEY:owner}=process.env;
-if(!url&&!key){console.log('Renderer not configured.');process.exit(0);}
 if(!url||!key||!owner)throw Error('Missing renderer or owner configuration.');
-const base=new URL(url.trim());
-if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash||base.pathname!=='/')throw Error('Invalid renderer URL.');
-const path=new URL('/api/v1/tasks',base);
-const transient=new Set([408,429,502,503,504,530]);
-async function probe(label,target,opts,expected){
- for(let attempt=1;attempt<=3;attempt++){
-  let r;try{r=await fetch(target,{...opts,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});}
-  catch(e){console.log(label+' attempt '+attempt+': network or timeout error ('+(e.name==='TimeoutError'?'timeout':'connection')+').');if(attempt===3)throw Error(label+' unreachable');await new Promise(r=>setTimeout(r,3000));continue;}
-  console.log(label+' attempt '+attempt+': HTTP '+r.status);
-  if(r.status===expected)return r;
-  if(label==='SAKO gateway check'){
-   // Log only a predefined, credential-free diagnostic, never arbitrary response content.
-   try{const d=await r.json();const msg=d?.error;const m=typeof msg==='string'&&msg.match(/^Renderer HTTP (\d{3})$/);if(m)console.log('Gateway upstream HTTP '+m[1]);else if(msg==='Renderer unavailable or invalid response. Check the private service.')console.log('Gateway could not complete upstream fetch or decode its response.');else console.log('Gateway returned a different error response.');}catch{console.log('Gateway response was not JSON.');}
-  }else await r.body?.cancel();
-  if(!transient.has(r.status)||attempt===3)throw Error(label+' returned HTTP '+r.status+', expected '+expected);
-  await new Promise(r=>setTimeout(r,3000));
- }
-}
-try{
- const denied=await probe('Anonymous relay check',path,{},401);await denied.body?.cancel();
- console.log('PASS: remote renderer rejects anonymous requests.');
- const allowed=await probe('Authenticated relay check',path,{headers:{'x-api-key':key.trim()}},200);
- if((await allowed.json()).status!==200)throw Error('Renderer response invalid.');
- console.log('PASS: remote renderer accepts private key.');
- const origin='https://sako.eddieaman475.workers.dev';
- const r=await probe('SAKO gateway check',origin+'/api/sako/film',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Authorization:'Bearer '+owner},body:JSON.stringify({action:'check'})},200);
- if((await r.json()).connected!==true)throw Error('SAKO gateway did not confirm connection.');
- console.log('PASS: SAKO Cloudflare gateway connected to private renderer.');
-}catch(e){console.error('Renderer verification failed. See the stage and HTTP status above.');process.exitCode=1;}
+const base=new URL(url.trim());if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash||base.pathname!=='/')throw Error('Invalid renderer URL.');
+const origin='https://sako.eddieaman475.workers.dev',headers={'x-api-key':key.trim()};
+async function probe(target,opts={}){const r=await fetch(target,{...opts,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});const d=await r.json().catch(()=>null);return {status:r.status,data:d};}
+const health=new URL('/api/v1/health',base);
+const denied=await probe(health);if(denied.status!==401)throw Error('Anonymous relay access must be denied.');
+const auth=await probe(health,{headers});if(auth.status!==200||auth.data?.data?.ready!==true)throw Error('Relay credential or health check failed.');
+console.log('PASS: relay authentication and service health.');
+const direct=await probe(new URL('/api/v1/tasks',base),{headers});
+if(direct.status!==200||direct.data?.status!==200||direct.data?.data?.queueAvailable!==true)throw Error('Persistent queue not verified (HTTP '+direct.status+').');
+const gateway=await probe(origin+'/api/sako/film',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Authorization:'Bearer '+owner},body:JSON.stringify({action:'check'})});
+if(gateway.status!==200||gateway.data?.queueAvailable!==true||typeof gateway.data?.connected!=='boolean')throw Error('SAKO gateway/queue check failed (HTTP '+gateway.status+').');
+console.log('PASS: website gateway reaches persistent render queue.');
+const online=direct.data.data.online===true&&gateway.data.connected===true;
+console.log(online?'PASS: recent Android heartbeat verified.':'Renderer offline: queued jobs will wait for the phone. Video rendering not verified.');
+if(process.argv.includes('--readiness')&&!online)process.exitCode=1;

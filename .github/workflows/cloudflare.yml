@@ -100,9 +100,26 @@ jobs:
         env:
           SAKO_ACCESS_KEY: ${{ secrets.SAKO_ACCESS_KEY }}
         run: node scripts/check-image-generation.mjs
-      - name: Verify authenticated renderer connection
+      - name: Verify authenticated relay and queue integration
         env:
           MPT_RENDERER_URL: ${{ secrets.MPT_RENDERER_URL }}
           MPT_RENDERER_KEY: ${{ secrets.MPT_RENDERER_KEY }}
           SAKO_ACCESS_KEY: ${{ secrets.SAKO_ACCESS_KEY }}
         run: node scripts/check-renderer-connection.mjs
+  renderer-readiness:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify actual Android heartbeat (fails if offline)
+        env:
+          MPT_RENDERER_URL: ${{ secrets.MPT_RENDERER_URL }}
+          MPT_RENDERER_KEY: ${{ secrets.MPT_RENDERER_KEY }}
+          SAKO_ACCESS_KEY: ${{ secrets.SAKO_ACCESS_KEY }}
+        run: node scripts/check-renderer-connection.mjs --readiness

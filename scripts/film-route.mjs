@@ -51,17 +51,17 @@ export async function handleFilm(request,env,fetchImpl=fetch){
  const call=async(path,body)=>fetchImpl(new URL('/api/v1/'+path,base),{method:body?'POST':'GET',headers:{'x-api-key':rendererKey,'User-Agent':'SAKO-Film-Gateway/1.0',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(25000)});
  const get=async(path,body)=>{const r=await call(path,body);if(!r.ok){const status=r.status;await r.body?.cancel();throw Error('Renderer HTTP '+status);}const d=await r.json();if(d.status!==200||!d.data)throw Error('Invalid renderer response');return d.data;};
  try{
- if(input.action==='check'){const d=await get('tasks');const c=d.capabilities;return json({connected:true,...(c?.native===true?{capabilities:{native:true,local:c.local===true,pexels:c.pexels===true,pixabay:false,quality:'720p'}}:{})});}
+ if(input.action==='check'){const d=await get('tasks');const c=d.capabilities;return json({connected:d.online!==false,queueAvailable:d.queueAvailable===true,lastSeen:Number.isFinite(d.lastSeen)?d.lastSeen:null,...(c?.native===true?{capabilities:{native:true,local:c.local===true,pexels:c.pexels===true,pixabay:false,quality:'720p'}}:{})});}
  if(input.action==='start'){
  if(input.confirm!==true)return json({error:'Confirm the renderer uses free or local services.'},400);
  let job;try{job=buildJob(input);}catch(e){return json({error:e.message},400);}
- const response=await call(job.path,job.body);if(response.status===400||response.status===429){let message='Renderer rejected the job.';try{const e=await response.json();if(typeof e?.data?.error==='string')message=e.data.error.slice(0,200);}catch{}return json({error:message},response.status);}if(!response.ok)throw Error('Renderer HTTP '+response.status);const envelope=await response.json();const d=envelope.data;if(envelope.status!==200||!d||!uuid.test(d.task_id))throw Error('Invalid renderer task ID');return json({taskId:d.task_id});
+ const response=await call(job.path,job.body);if([400,429,503].includes(response.status)){let message='Renderer rejected the job.';try{const e=await response.json();if(typeof e?.data?.error==='string')message=e.data.error.slice(0,200);}catch{}return json({error:message},response.status);}if(!response.ok)throw Error('Renderer HTTP '+response.status);const envelope=await response.json();const d=envelope.data;if(envelope.status!==200||!d||!uuid.test(d.task_id))throw Error('Invalid renderer task ID');return json({taskId:d.task_id});
  }
  if(!uuid.test(input.taskId||''))return json({error:'Invalid task ID.'},400);
  if(!['status','download'].includes(input.action))return json({error:'Unsupported action.'},400);
  const d=await get('tasks/'+input.taskId);if(d.task_id!==input.taskId||![-1,1,4].includes(d.state))throw Error('Invalid task response');
  const files=d.state===1?artifacts(d,base):[];
- if(input.action==='status')return json({taskId:d.task_id,state:({'-1':'failed','1':'completed','4':'processing'})[d.state],progress:bounded(d.progress,0,100,0),files});
+ if(input.action==='status')return json({taskId:d.task_id,state:({'-1':'failed','1':'completed','4':'processing'})[d.state],progress:bounded(d.progress,0,100,0),waiting:d.waiting===true,files});
  if(!files.includes(input.file))return json({error:'Requested artifact is unavailable.'},404);
  const r=await call('download/'+input.taskId+'/'+encodeURIComponent(input.file));if(!r.ok||!r.body)throw Error('Artifact unavailable');
  const ext=input.file.split('.').pop().toLowerCase();const mime=({mp4:'video/mp4',mp3:'audio/mpeg',wav:'audio/wav',srt:'application/x-subrip',vtt:'text/vtt'})[ext];

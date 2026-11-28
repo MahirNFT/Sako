@@ -20,15 +20,16 @@ export class RenderQueue extends DurableObject{
  async handle(req,p,m){
   const s=this.s, meta=await s.get('meta')||{jobs:[],heartbeat:0,local:false};
   const save=()=>s.put('meta',meta);const now=Date.now(),online=now-meta.heartbeat<90000;
+  for(const j of meta.jobs){if(j.state===4&&!j.claimed&&j.created&&now-j.created>86400000){j.state=-1;j.error='Waiting job expired after 24 hours';delete j.body;await save();}}
   const current=()=>meta.jobs.find(j=>j.state===4);
-  const publicJob=j=>({task_id:j.id,state:j.state,progress:j.progress,...(j.state===1?Object.fromEntries(Object.keys(j.files).map(n=>[n==='video.mp4'?'videos':n==='narration.mp3'?'audio_file':'subtitle_path',n==='video.mp4'?['/tasks/'+j.id+'/'+n]:'/tasks/'+j.id+'/'+n])):{})});
-  if(p==='/api/v1/tasks'&&m==='GET'){if(!online)return fail('Android render agent offline',503);return out({tasks:meta.jobs.map(publicJob),capabilities:{native:true,local:meta.local,pexels:false,pixabay:false,quality:'720p'}});}
+  const publicJob=j=>({task_id:j.id,state:j.state,progress:j.progress,waiting:j.state===4&&!j.claimed,...(j.state===1?Object.fromEntries(Object.keys(j.files).map(n=>[n==='video.mp4'?'videos':n==='narration.mp3'?'audio_file':'subtitle_path',n==='video.mp4'?['/tasks/'+j.id+'/'+n]:'/tasks/'+j.id+'/'+n])):{})});
+  if(p==='/api/v1/tasks'&&m==='GET'){return out({tasks:meta.jobs.map(publicJob),online,queueAvailable:true,lastSeen:meta.heartbeat||null,capabilities:{native:true,local:meta.local,pexels:false,pixabay:false,quality:'720p'}});}
   const mode=p.match(/^\/api\/v1\/(audio|subtitle|videos)$/)?.[1];
   if(mode&&m==='POST'){
-   if(!online)return fail('Android render agent offline',503);if(current())return fail('One job at a time',429);
+   if(current())return fail('One job at a time',429);
    let b;try{b=await parse(req);}catch{return fail('Invalid body');}if(!validate(mode,b)||mode==='videos'&&!meta.local)return fail('Use a local clip and a script of up to 1200 characters.');
    while(meta.jobs.length>=KEEP){const j=meta.jobs.shift();for(const [name,f] of Object.entries(j.files||{}))for(let i=0;i<f.count;i++)await s.delete('f:'+j.id+':'+name+':'+i);}
-   const id=crypto.randomUUID();meta.jobs.push({id,mode,body:b,state:4,progress:0,files:{},claimed:false});await save();return out({task_id:id});
+   const id=crypto.randomUUID();meta.jobs.push({id,mode,body:b,state:4,progress:0,files:{},claimed:false,created:now});await save();return out({task_id:id});
   }
   if(p==='/agent/claim'&&m==='POST'){
    let b;try{b=await parse(req);}catch{return fail('Invalid heartbeat');}

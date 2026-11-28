@@ -11,6 +11,8 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
+import hashlib
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -45,9 +47,53 @@ def execute(args, cwd, timeout=240):
     subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, check=True, timeout=timeout)
 
+def state_dir():
+    folder=ROOT/"job-state"
+    folder.mkdir(mode=0o700,exist_ok=True)
+    if folder.is_symlink():raise RuntimeError("Invalid job-state directory")
+    return folder
+
+def save_job(job):
+    folder=state_dir()
+    path=folder/(job["task_id"]+".json")
+    tmp=folder/(job["task_id"]+".tmp")
+    with os.fdopen(os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600),"w") as out:
+        json.dump(job,out,ensure_ascii=False)
+        out.flush();os.fsync(out.fileno())
+    tmp.replace(path)
+
+def recover_jobs():
+    global ACTIVE
+    with LOCK:
+        JOBS.clear();ACTIVE=False
+        for p in state_dir().glob("*.json"):
+            if p.is_symlink() or p.stat().st_size>32768:continue
+            try:
+                j=json.loads(p.read_text())
+                jid=j.get("task_id")
+                if not isinstance(jid,str) or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",jid) or p.stem!=jid or j.get("state") not in (-1,1,4):continue
+                if j["state"]==4:
+                    j.update(state=-1,error="Renderer interrupted; submit a new job explicitly.")
+                    save_job(j)
+                JOBS[jid]=j
+            except (OSError,ValueError,TypeError,AttributeError):continue
+
 def update(jid, **values):
     with LOCK:
-        JOBS[jid].update(values)
+        job={**JOBS[jid],**values}
+        save_job(job)
+        JOBS[jid]=job
+
+def prune_delivered():
+    # Only remove files whose successful cloud delivery was acknowledged.
+    for jid,j in sorted(JOBS.items(),key=lambda row:row[1].get("created",0)):
+        if len(JOBS)<20:break
+        if not j.get("delivered") or j["state"]!=1:continue
+        folder=ROOT/jid
+        if folder.is_symlink():continue
+        if folder.exists():shutil.rmtree(folder)
+        (state_dir()/(jid+".json")).unlink(missing_ok=True)
+        del JOBS[jid]
 
 def validate(mode, body):
     if not isinstance(body, dict):
@@ -185,7 +231,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.auth():return
         if self.path=="/api/v1/tasks":
-            with LOCK: data={"tasks":[dict(j) for j in JOBS.values()],"capabilities":{"native":True,"local":(ROOT/"local-clip.mp4").is_file(),"pexels":bool(PEXELS),"pixabay":False,"quality":"720p"}}
+            with LOCK: data={"tasks":[dict(j) for j in JOBS.values()],"capabilities":{"native":True,"durableJobs":True,"local":(ROOT/"local-clip.mp4").is_file(),"pexels":bool(PEXELS),"pixabay":False,"quality":"720p"}}
             return self.send_json(data)
         match=re.fullmatch(r"/api/v1/tasks/([a-f0-9-]{36})",self.path)
         if match:
@@ -206,20 +252,45 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         global ACTIVE
         if not self.auth():return
+        ack=re.fullmatch(r"/api/v1/tasks/([a-f0-9-]{36})/delivered",self.path)
+        if ack:
+            jid=ack[1]
+            with LOCK:
+                j=JOBS.get(jid)
+                if not j or j["state"]!=1:return self.send_json({"error":"Completed job not found"},404)
+                job={**j,"delivered":True};save_job(job);JOBS[jid]=job
+            return self.send_json({"ok":True})
         modes={"/api/v1/audio":"audio","/api/v1/subtitle":"subtitle","/api/v1/videos":"videos"}
         mode=modes.get(self.path)
         if not mode:return self.send_json({"error":"Not found"},404)
         try:
             n=int(self.headers.get("Content-Length","0"))
             if not 0<n<=20000:raise ValueError()
-            body=validate(mode,json.loads(self.rfile.read(n)))
+            raw=json.loads(self.rfile.read(n))
+            if not isinstance(raw,dict):raise ValueError()
+            body=raw
+            requested=body.pop("request_id",None)
+            if requested is not None and (not isinstance(requested,str) or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",requested)):raise ValueError()
+            fingerprint=hashlib.sha256(json.dumps([mode,body],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
         except (ValueError,TypeError,OSError) as e:
             message=str(e) if isinstance(e,ValueError) and str(e).startswith(("Install a local","Choose local","Use a script","Enter a stock")) else "Invalid or unsupported job. Check script, voice and footage settings."
             return self.send_json({"error":message},400)
         with LOCK:
+            if requested and requested in JOBS:
+                if JOBS[requested].get("fingerprint")!=fingerprint:return self.send_json({"error":"Request ID conflict"},409)
+                return self.send_json({"task_id":requested})
+            try:validate(mode,body)
+            except (ValueError,TypeError,OSError) as e:
+                return self.send_json({"error":str(e)[:200] if isinstance(e,ValueError) else "Invalid job"},400)
+            prune_delivered()
             if ACTIVE or len(JOBS)>=20 or shutil.disk_usage(ROOT).free<1024**3:
                 return self.send_json({"error":"Phone is busy or local storage limit reached"},429)
-            ACTIVE=True;jid=str(uuid.uuid4());JOBS[jid]={"task_id":jid,"state":4,"progress":5}
+            jid=requested or str(uuid.uuid4())
+            if (ROOT/jid).exists():return self.send_json({"error":"Job directory already exists"},409)
+            job={"task_id":jid,"state":4,"progress":5,"created":time.time(),"fingerprint":fingerprint}
+            try:save_job(job)
+            except OSError:return self.send_json({"error":"Unable to persist job"},503)
+            JOBS[jid]=job;ACTIVE=True
         threading.Thread(target=render,args=(jid,mode,body),daemon=True).start()
         self.send_json({"task_id":jid})
 
@@ -236,6 +307,7 @@ def main():
     import edge_tts
     if args.check:
         print("SAKO native renderer environment ready. Private key saved locally.");return
+    recover_jobs()
     print("SAKO renderer listening on 127.0.0.1:8080 (private)",flush=True)
     print("Video stock configured:",bool(PEXELS),flush=True)
     ThreadingHTTPServer(("127.0.0.1",8080),Handler).serve_forever()

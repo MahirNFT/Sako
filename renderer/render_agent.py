@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Private, outbound-only SAKO agent. Run alongside the local Termux renderer."""
 import fcntl
+import os
 import hashlib
 import json
 import pathlib
@@ -31,21 +32,63 @@ def req(url,key,body=None,method=None,headers=None):
 def cloud(path,body=None,method=None,headers=None):return req(CLOUD+"/agent/"+path,AGENT,body,method,headers)
 def local(path,body=None):return req(LOCAL+path,KEY,body)
 def store(data):
-    temp=JOURNAL.with_suffix(".tmp");temp.write_text(json.dumps(data));temp.chmod(0o600);temp.replace(JOURNAL)
+    temp=JOURNAL.with_suffix(".tmp")
+    with os.fdopen(os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600),"w") as out:
+        json.dump(data,out);out.flush();os.fsync(out.fileno())
+    temp.replace(JOURNAL)
+def load_journal():
+    if not JOURNAL.exists():return {}
+    data=json.loads(JOURNAL.read_text())
+    if not isinstance(data,dict):raise RuntimeError("Invalid agent journal")
+    return data
+def acknowledge(lid):
+    if isinstance(lid,str) and re.fullmatch(r"[a-f0-9-]{36}",lid):
+        local("tasks/"+lid+"/delivered",{})
+def reconcile():
+    # A lost finish response must not discard the only local acknowledgment record.
+    saved=load_journal()
+    if not saved:return
+    jid=saved.get("id")
+    if not isinstance(jid,str) or not re.fullmatch(r"[a-f0-9-]{36}",jid):raise RuntimeError("Invalid journal job ID")
+    try:d=req(CLOUD+"/api/v1/tasks/"+jid,KEY)
+    except urllib.error.HTTPError as e:
+        if e.code==404:
+            print("Cloud job no longer retained; preserving local output.",flush=True)
+            JOURNAL.unlink(missing_ok=True);return
+        raise
+    if d.get("state")==1:
+        acknowledge(saved.get("localId"))
+        JOURNAL.unlink(missing_ok=True)
+    elif d.get("state")==-1:
+        JOURNAL.unlink(missing_ok=True)
+    else:raise RuntimeError("Cloud job not terminal")
 def run_job(job):
     jid=job["id"];assert re.fullmatch(r"[a-f0-9-]{36}",jid)
     path="jobs/"+jid+"/"
-    saved=json.loads(JOURNAL.read_text()) if JOURNAL.exists() else {}
-    if saved.get("id")!=jid:
-        store({"id":jid,"localId":None})
-        try:lid=local(job["mode"],job["body"])["task_id"]
-        except Exception:
-            # Submission outcome may be uncertain; never blindly duplicate it.
+    saved=load_journal()
+    if saved and saved.get("id")!=jid:
+        reconcile()
+        saved=load_journal()
+        if saved:raise RuntimeError("Prior job reconciliation pending")
+    if not saved:
+        caps=local("tasks").get("capabilities",{})
+        if caps.get("durableJobs") is not True:
+            raise RuntimeError("Update local renderer to durable version before claiming jobs")
+        saved={"id":jid,"localId":None,"stable":True}
+        store(saved)
+    lid=saved.get("localId")
+    if not lid:
+        if saved.get("stable") is not True:
             cloud(path+"fail",{});JOURNAL.unlink(missing_ok=True);return
-        store({"id":jid,"localId":lid})
-    else:
-        lid=saved.get("localId")
-        if not lid:cloud(path+"fail",{});JOURNAL.unlink(missing_ok=True);return
+        # Same UUID and payload are idempotent on the durable local renderer.
+        try:
+            lid=local(job["mode"],{**job["body"],"request_id":jid})["task_id"]
+        except urllib.error.HTTPError as e:
+            if e.code in (400,409):
+                cloud(path+"fail",{});JOURNAL.unlink(missing_ok=True);return
+            raise
+        if lid!=jid:raise RuntimeError("Local renderer did not preserve stable request ID")
+        store({"id":jid,"localId":lid,"stable":True})
     if not isinstance(lid,str) or not re.fullmatch(r"[a-f0-9-]{36}",lid):raise RuntimeError("Invalid local job")
     while True:
         try:d=local("tasks/"+lid)
@@ -69,7 +112,9 @@ def run_job(job):
                 if not data:break
                 cloud(path+"files/"+p.name+"/"+str(i),data,"PUT",{"Content-Type":"application/octet-stream","x-file-size":str(total)})
                 i+=1
-    cloud(path+"finish",{});JOURNAL.unlink(missing_ok=True);print("SAKO job delivered:",jid,flush=True)
+    cloud(path+"finish",{})
+    acknowledge(lid)
+    JOURNAL.unlink(missing_ok=True);print("SAKO job delivered:",jid,flush=True)
 def main():
     with (ROOT/"agent.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -77,9 +122,11 @@ def main():
         while True:
             try:
                 d=local("tasks");caps=d.get("capabilities",{})
+                if caps.get("durableJobs") is not True:
+                    raise RuntimeError("Local renderer upgrade required")
                 result=cloud("claim",{"local":caps.get("local") is True})
                 if result.get("job"):run_job(result["job"])
-                elif JOURNAL.exists():JOURNAL.unlink()
+                elif JOURNAL.exists():reconcile()
                 time.sleep(15)
             except Exception as e:
                 print("Agent retry:",type(e).__name__,getattr(e,"code",""),flush=True);time.sleep(20)

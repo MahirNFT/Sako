@@ -1,0 +1,61 @@
+name: SAKO Android App APK
+on:
+  push:
+    branches: [main, reliability-4-durable-renderer]
+    paths:
+      - 'android-renderer/**'
+      - '.github/workflows/android-renderer.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sako-renderer-apk-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: android-renderer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Verify SDK
+        run: |
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+      - name: Test and assemble
+        run: gradle --no-daemon testDebugUnitTest assembleDebug lintDebug
+      - name: Preserve Android lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SAKO-Android-lint-report
+          path: |
+            android-renderer/app/build/reports/lint-results-debug.*
+            android-renderer/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+          if-no-files-found: ignore
+      - name: Verify APK signature
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk sako-0.4.0-debug.apk
+          sha256sum sako-0.4.0-debug.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SAKO-0.4.0-debug
+          path: |
+            android-renderer/sako-0.4.0-debug.apk
+            android-renderer/SHA256SUMS
+          if-no-files-found: error

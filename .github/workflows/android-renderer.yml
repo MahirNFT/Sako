@@ -38,6 +38,15 @@ jobs:
           test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
       - name: Test and assemble
         run: gradle --no-daemon testDebugUnitTest assembleDebug lintDebug
+      - name: Preserve Android lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SAKO-Android-lint-report
+          path: |
+            android-renderer/app/build/reports/lint-results-debug.*
+            android-renderer/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+          if-no-files-found: ignore
       - name: Verify APK signature
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk

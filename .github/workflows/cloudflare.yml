@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
       - run: npm test
       - run: npm run prepare
       - run: node scripts/edge-preview.mjs
@@ -41,11 +41,19 @@ jobs:
       - name: Initialize Cloudflare adapter (no paid bindings)
         working-directory: .sako/studio
         run: |
-          npx --yes vinext check
-          npx --yes vinext init --platform=cloudflare --name sako --cdn-cache=none --data-cache=none --image-optimization=none --no-prerender
+          npx --yes vinext@1.4.7 check
+          # The upstream Vite config belongs to Electron, not the Next.js web app.
+          rm -f vite.config.mjs
+          npx --yes vinext@1.4.7 init --platform=cloudflare --name sako --cdn-cache=none --data-cache=none --image-optimization=none --no-prerender --no-install
+          # Resolve the framework and its Vite peers in a single npm transaction.
+          npm pkg set 'devDependencies.vite=8.3.0' 'devDependencies.@vitejs/plugin-react=6.3.0' 'dependencies.vinext=1.4.7'
+          npm install --no-audit --no-fund
+          npm ls vite vinext @vitejs/plugin-react --depth=0
       - name: Build and validate Worker
         working-directory: .sako/studio
-        run: npx @vinext/cloudflare deploy --dry-run
+        run: |
+          npx @vinext/cloudflare deploy --dry-run
+          npx vite build
       - name: Deploy validated preview
         working-directory: .sako/studio
         env:

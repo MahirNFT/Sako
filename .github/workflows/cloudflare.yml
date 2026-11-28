@@ -97,3 +97,9 @@ jobs:
 
           curl -fsSL https://sako.eddieaman475.workers.dev/sako-home.html | grep -q "What will you create?"
           curl -fsSL https://sako.eddieaman475.workers.dev/sako-workspace.css | grep -q "tool-card"
+      - name: Verify authenticated renderer connection
+        env:
+          MPT_RENDERER_URL: ${{ secrets.MPT_RENDERER_URL }}
+          MPT_RENDERER_KEY: ${{ secrets.MPT_RENDERER_KEY }}
+          SAKO_ACCESS_KEY: ${{ secrets.SAKO_ACCESS_KEY }}
+        run: node scripts/check-renderer-connection.mjs

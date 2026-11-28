@@ -42,7 +42,7 @@ export function creativeStream(source){
  const stop=async()=>{if(closed)return;closed=true;try{await reader.cancel();}catch{}};
  return new ReadableStream({
   async pull(controller){
-   const emit=chunk=>{const text=filter(chunk).slice(0,12000-output.length);if(text){output+=text;controller.enqueue(line({type:'delta',text}));}if(output.length>=12000){truncated=true;finished=true;}};
+   const emit=chunk=>{const text=filter(chunk).slice(0,12000-output.length);if(text){output+=text;controller.enqueue(line({type:'delta',text}));}if(output.length>=12000){truncated=true;finished=true;}return !!text;};
    try{
     while(!finished){
      const idx=buffer.indexOf('\n');
@@ -55,10 +55,10 @@ export function creativeStream(source){
      const data=JSON.parse(raw),choice=data.choices?.[0],delta=choice?.delta;
      if(data.error||choice?.finish_reason==='content_filter'||delta?.refusal)throw Error('Provider rejected response');
      const part=typeof delta?.content==='string'?delta.content:typeof data.response==='string'?data.response:'';
-     if(part)emit(part);
+     const emitted=part&&emit(part);
      if(choice?.finish_reason==='length')truncated=true;
      if(choice?.finish_reason==='stop'||choice?.finish_reason==='length'||data.done===true)finished=true;
-     if(part&&!finished)return;
+     if(emitted&&!finished)return;
     }
     const tail=filter('',true);if(tail&&output.length<12000){const text=tail.slice(0,12000-output.length);output+=text;controller.enqueue(line({type:'delta',text}));}
     if(!output.trim())throw Error('Empty output');

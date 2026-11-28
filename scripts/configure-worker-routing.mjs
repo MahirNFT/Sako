@@ -14,3 +14,13 @@ if(!source.includes(flag)){
  await writeFile(path,source);
 }
 console.log('Enabled documented same-zone public Worker routing compatibility flag.');
+
+if(!source.includes('bindings.ai(')){
+ const envMatches=[...source.matchAll(/\benv\s*:\s*\{/g)];
+ if(envMatches.length!==1)throw Error('Expected one generated Worker env binding block');
+ if(!/import\s*\{[^}]*\bbindings\b[^}]*\}\s*from\s*['"]cf\/config['"]/.test(source))source="import { bindings as sakoBindings } from 'cf/config';\n"+source;
+ const binding=source.includes('bindings as sakoBindings')?'sakoBindings':'bindings';
+ source=source.replace(/\benv\s*:\s*\{/,'env: { AI: '+binding+'.ai(), ');
+ await writeFile(path,source);
+}
+console.log('Configured server-side Workers AI binding.');

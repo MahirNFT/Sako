@@ -1,5 +1,5 @@
 const owner=process.env.SAKO_ACCESS_KEY;
-if(!owner||!process.env.GEMINI_API_KEY)throw Error('Missing creative credentials');
+if(!owner)throw Error('Missing creative credentials');
 const origin='https://sako.eddieaman475.workers.dev';
 const res=await fetch(origin+'/api/sako/creative',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+owner,'Content-Type':'application/json'},body:JSON.stringify({mode:'script',prompt:'Write a very short two-line fictional scene in Amharic, with one line of dialogue.',confirmFreePlan:true}),redirect:'error',signal:AbortSignal.timeout(135000)});
 const d=await res.json().catch(()=>({}));console.log('Creative gateway HTTP',res.status);

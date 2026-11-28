@@ -39,7 +39,7 @@ jobs:
       - name: Build shared studio packages
         working-directory: .sako/studio
         run: npm run build:packages
-      - name: Initialize Cloudflare adapter (no paid bindings)
+      - name: Initialize Cloudflare adapter and AI binding
         working-directory: .sako/studio
         run: |
           npx --yes vinext@1.4.7 check
@@ -64,17 +64,11 @@ jobs:
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN"; exit 1; }
           npx @vinext/cloudflare deploy --skip-build
-      - name: Install private Gemini credentials
+      - name: Install private owner credential
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SAKO_ACCESS_KEY: ${{ secrets.SAKO_ACCESS_KEY }}
-        run: |
-          if [ -z "$GEMINI_API_KEY" ] || [ "${#SAKO_ACCESS_KEY}" -lt 24 ]; then
-            echo "::notice::Creative assistant remains locked until both secrets are configured."
-            exit 0
-          fi
-          node scripts/install-creative-secrets.mjs
+        run: node scripts/install-creative-secrets.mjs
       - name: Install optional private renderer connection
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -101,8 +95,11 @@ jobs:
       - name: Verify live Amharic creative generation
         env:
           SAKO_ACCESS_KEY: ${{ secrets.SAKO_ACCESS_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: node scripts/check-creative-generation.mjs
+      - name: Verify live image generation
+        env:
+          SAKO_ACCESS_KEY: ${{ secrets.SAKO_ACCESS_KEY }}
+        run: node scripts/check-image-generation.mjs
       - name: Verify authenticated renderer connection
         env:
           MPT_RENDERER_URL: ${{ secrets.MPT_RENDERER_URL }}

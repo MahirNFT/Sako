@@ -24,3 +24,13 @@ if(!source.includes('bindings.ai(')){
  await writeFile(path,source);
 }
 console.log('Configured server-side Workers AI binding.');
+
+// Service binding deliberately replaces the public workers.dev hop for Film Studio.
+if(!source.includes('RENDER_RELAY:')){
+ const matches=[...source.matchAll(/\benv\s*:\s*\{/g)];
+ if(matches.length!==1)throw Error('Expected one Worker binding block');
+ source="import { bindings as sakoRelayBindings } from 'cf/config';\n"+source;
+ source=source.replace(/\benv\s*:\s*\{/,"env: { RENDER_RELAY: sakoRelayBindings.worker({ worker: 'sako-render-agent' }), ");
+ await writeFile(path,source);
+}
+console.log('Configured private SAKO renderer service binding.');

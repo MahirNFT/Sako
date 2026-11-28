@@ -48,10 +48,19 @@ export async function handleFilm(request,env,fetchImpl=fetch){
  const rendererURL=env.MPT_RENDERER_URL?.trim(),rendererKey=env.MPT_RENDERER_KEY?.trim();
  if(!rendererURL||!rendererKey)return json({error:'Renderer not connected. Start the private MoneyPrinterTurbo runtime first.'},503);
  let base;try{base=new URL(rendererURL);if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash||base.pathname!=='/'||rendererKey.length<24)throw Error();}catch{return json({error:'Renderer configuration invalid.'},503);}
- const call=async(path,body)=>fetchImpl(new URL('/api/v1/'+path,base),{method:body?'POST':'GET',headers:{'x-api-key':rendererKey,'User-Agent':'SAKO-Film-Gateway/1.0',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(25000)});
+ const relayOrigin='https://sako-render-agent.eddieaman475.workers.dev';
+ const privateRelay=base.origin===relayOrigin;
+ const bound=privateRelay&&typeof env.RENDER_RELAY?.fetch==='function';
+ if(privateRelay&&!bound)return json({error:'Private renderer service binding is missing. Deployment needs verification.',code:'RELAY_BINDING_MISSING'},503);
+ const transport=bound?'service-binding':'https';
+ const call=async(path,body)=>{
+  const target=new URL('/api/v1/'+path,base);
+  const opts={method:body?'POST':'GET',headers:{'x-api-key':rendererKey,'User-Agent':'SAKO-Film-Gateway/1.0',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(25000)};
+  return bound?env.RENDER_RELAY.fetch(new Request(target,opts)):fetchImpl(target,opts);
+ };
  const get=async(path,body)=>{const r=await call(path,body);if(!r.ok){const status=r.status;await r.body?.cancel();throw Error('Renderer HTTP '+status);}const d=await r.json();if(d.status!==200||!d.data)throw Error('Invalid renderer response');return d.data;};
  try{
- if(input.action==='check'){const d=await get('tasks');const c=d.capabilities;return json({connected:d.online!==false,queueAvailable:d.queueAvailable===true,lastSeen:Number.isFinite(d.lastSeen)?d.lastSeen:null,...(c?.native===true?{capabilities:{native:true,local:c.local===true,pexels:c.pexels===true,pixabay:false,quality:'720p'}}:{})});}
+ if(input.action==='check'){const d=await get('tasks');const c=d.capabilities;return json({connected:d.online!==false,queueAvailable:d.queueAvailable===true,transport,lastSeen:Number.isFinite(d.lastSeen)?d.lastSeen:null,...(c?.native===true?{capabilities:{native:true,local:c.local===true,pexels:c.pexels===true,pixabay:false,quality:'720p'}}:{})});}
  if(input.action==='start'){
  if(input.confirm!==true)return json({error:'Confirm the renderer uses free or local services.'},400);
  let job;try{job=buildJob(input);}catch(e){return json({error:e.message},400);}
@@ -67,5 +76,5 @@ export async function handleFilm(request,env,fetchImpl=fetch){
  const ext=input.file.split('.').pop().toLowerCase();const mime=({mp4:'video/mp4',mp3:'audio/mpeg',wav:'audio/wav',srt:'application/x-subrip',vtt:'text/vtt'})[ext];
  const bytes=Number(r.headers.get('content-length'));if(!Number.isFinite(bytes)||bytes<=0||bytes>100*1024*1024){await r.body.cancel();return json({error:'Artifact exceeds browser download limit.'},413);}
  return new Response(r.body,{headers:{'Content-Type':mime,'Content-Disposition':'attachment; filename="'+input.file+'"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
- }catch(e){return json({error:/^Renderer HTTP \d+$/.test(e.message)?e.message:'Renderer unavailable or invalid response. Check the private service.'},502);}
+ }catch(e){if(bound){const upstream=/^Renderer HTTP (\d{3})$/.exec(String(e?.message||''));return json({error:upstream?'Private renderer returned HTTP '+upstream[1]+'.':'Private renderer connection failed. Please refresh shortly.',code:upstream?'RELAY_HTTP':'RELAY_TRANSPORT',...(upstream?{upstreamStatus:Number(upstream[1])}:{}),transport},502);}return json({error:/^Renderer HTTP \d+$/.test(e.message)?e.message:'Renderer unavailable or invalid response. Check the private service.'},502);}
 }

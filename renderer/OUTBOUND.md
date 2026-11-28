@@ -6,3 +6,6 @@ Stop any old render_agent.py process before starting renderer/run_termux.py in t
 
 ## Offline queue
 The authenticated task listing now reports `online`, `queueAvailable` and `lastSeen` separately. One waiting job can be accepted while the phone is offline, provided its last reported local footage capability supports video. Unclaimed waiting jobs expire after 24 hours; a claimed job is not automatically duplicated. The website checks connection on a timer while visible. The deployment verifies the authenticated queue independently of the phone; a separate readiness job still fails when the phone has no recent heartbeat. This is not an always-on renderer or a successful video test. Keep Termux awake for actual rendering. Existing agent protocol is compatible.
+
+## Private Worker transport
+The deployed SAKO Worker now declares `RENDER_RELAY` using `bindings.worker({worker:'sako-render-agent'})`. The production relay URL is matched exactly and routed via the service binding for health, submission, status and downloads. The existing renderer key is still required. Missing bindings fail closed; no public network fallback is attempted for this relay. The live deployment must confirm `transport: service-binding` and queue availability separately from the actual Android heartbeat. This does not make an offline phone an available rendering device.

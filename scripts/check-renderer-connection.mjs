@@ -10,8 +10,8 @@ console.log('PASS: relay authentication and service health.');
 const direct=await probe(new URL('/api/v1/tasks',base),{headers});
 if(direct.status!==200||direct.data?.status!==200||direct.data?.data?.queueAvailable!==true)throw Error('Persistent queue not verified (HTTP '+direct.status+').');
 const gateway=await probe(origin+'/api/sako/film',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Authorization:'Bearer '+owner},body:JSON.stringify({action:'check'})});
-if(gateway.status!==200||gateway.data?.queueAvailable!==true||typeof gateway.data?.connected!=='boolean')throw Error('SAKO gateway/queue check failed (HTTP '+gateway.status+').');
-console.log('PASS: website gateway reaches persistent render queue.');
+if(gateway.status!==200||gateway.data?.queueAvailable!==true||typeof gateway.data?.connected!=='boolean'||gateway.data?.transport!=='service-binding'){const code=typeof gateway.data?.code==='string'&&/^[A-Z_]{1,40}$/.test(gateway.data.code)?gateway.data.code:'UNVERIFIED';throw Error('SAKO private gateway/queue check failed (HTTP '+gateway.status+', '+code+').');}
+console.log('PASS: website gateway reaches persistent render queue via private service binding.');
 const online=direct.data.data.online===true&&gateway.data.connected===true;
 console.log(online?'PASS: recent Android heartbeat verified.':'Renderer offline: queued jobs will wait for the phone. Video rendering not verified.');
 if(process.argv.includes('--readiness')&&!online)process.exitCode=1;

@@ -22,3 +22,5 @@ test('remembered device uses signed HttpOnly cookie without renderer or raw owne
  const logout=await handleFilm(sessionReq('logout'),minimal,never);assert.match(logout.headers.get('set-cookie'),/Max-Age=0/);
  assert.equal((await handleFilm(sessionReq('check'),minimal,never)).status,503);
 });
+
+test('local footage requires no stock keywords or API',()=>{const j=buildJob({mode:'videos',script:'Hello',subject:'My clip',voice:'en-US-GuyNeural',source:'local'});assert.equal(j.body.video_source,'local');assert.deepEqual(j.body.video_terms,[]);});

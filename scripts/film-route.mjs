@@ -37,9 +37,10 @@ export function buildJob(input){
  if(input.mode!=='audio'){Object.assign(body,{subtitle_position:choose(input.captionPosition,['bottom','center','top'],'bottom'),subtitle_display_mode:choose(input.captionMode,['sentence','word_by_word'],'sentence'),subtitle_animation:choose(input.captionAnimation,['none','pop_spring'],'none'),font_size:Math.round(bounded(input.fontSize,24,90,60)),text_fore_color:'#FFFFFF',stroke_color:'#000000'});}
  if(input.mode==='videos'){
  if(typeof input.subject!=='string'||!input.subject.trim()||input.subject.length>300)throw Error('Enter a video topic.');
- if(typeof input.terms!=='string'||input.terms.length>500)throw Error('Enter stock footage search terms.');
- const terms=input.terms.split(',').map(x=>x.trim()).filter(Boolean).slice(0,8);if(!terms.length||terms.some(x=>x.length>80))throw Error('Enter 1–8 short search terms separated by commas.');
- Object.assign(body,{video_subject:input.subject.trim(),video_terms:terms,video_source:choose(input.source,['pexels','pixabay'],'pexels'),video_aspect:choose(input.aspect,['9:16','16:9','1:1'],'9:16'),video_fit_mode:choose(input.fit,['cover','contain'],'cover'),image_motion:choose(input.motion,['static','zoom'],'zoom'),video_transition_mode:choose(input.transition,[null,'FadeIn','FadeOut','SlideIn','SlideOut','ZoomIn','ZoomOut'],null),video_clip_duration:Math.round(bounded(input.clipDuration,2,10,5)),video_clip_speed:bounded(input.clipSpeed,.5,2,1),video_count:1,n_threads:2,subtitle_enabled:input.captions!==false,confirm_aigei_charge:false});
+ const source=choose(input.source,['local','pexels','pixabay'],'pexels');
+ if(source!=='local'&&(typeof input.terms!=='string'||input.terms.length>500))throw Error('Enter stock footage search terms.');
+ const terms=source==='local'?[]:input.terms.split(',').map(x=>x.trim()).filter(Boolean).slice(0,8);if(source!=='local'&&(!terms.length||terms.some(x=>x.length>80)))throw Error('Enter 1–8 short search terms separated by commas.');
+ Object.assign(body,{video_subject:input.subject.trim(),video_terms:terms,video_source:source,video_aspect:choose(input.aspect,['9:16','16:9','1:1'],'9:16'),video_fit_mode:choose(input.fit,['cover','contain'],'cover'),image_motion:choose(input.motion,['static','zoom'],'zoom'),video_transition_mode:choose(input.transition,[null,'FadeIn','FadeOut','SlideIn','SlideOut','ZoomIn','ZoomOut'],null),video_clip_duration:Math.round(bounded(input.clipDuration,2,10,5)),video_clip_speed:bounded(input.clipSpeed,.5,2,1),video_count:1,n_threads:2,subtitle_enabled:input.captions!==false,confirm_aigei_charge:false});
  }
  return {path:input.mode,body};
 }
@@ -72,11 +73,11 @@ export async function handleFilm(request,env,fetchImpl=fetch){
  const call=async(path,body)=>fetchImpl(new URL('/api/v1/'+path,base),{method:body?'POST':'GET',headers:{'x-api-key':env.MPT_RENDERER_KEY,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(25000)});
  const get=async(path,body)=>{const r=await call(path,body);if(!r.ok)throw Error('Renderer HTTP '+r.status);const d=await r.json();if(d.status!==200||!d.data)throw Error('Invalid renderer response');return d.data;};
  try{
- if(input.action==='check'){await get('tasks');return json({connected:true});}
+ if(input.action==='check'){const d=await get('tasks');const c=d.capabilities;return json({connected:true,...(c?.native===true?{capabilities:{native:true,local:c.local===true,pexels:c.pexels===true,pixabay:false,quality:'720p'}}:{})});}
  if(input.action==='start'){
  if(input.confirm!==true)return json({error:'Confirm the renderer uses free or local services.'},400);
  let job;try{job=buildJob(input);}catch(e){return json({error:e.message},400);}
- const d=await get(job.path,job.body);if(!uuid.test(d.task_id))throw Error('Invalid renderer task ID');return json({taskId:d.task_id});
+ const response=await call(job.path,job.body);if(response.status===400||response.status===429){let message='Renderer rejected the job.';try{const e=await response.json();if(typeof e?.data?.error==='string')message=e.data.error.slice(0,200);}catch{}return json({error:message},response.status);}if(!response.ok)throw Error('Renderer HTTP '+response.status);const envelope=await response.json();const d=envelope.data;if(envelope.status!==200||!d||!uuid.test(d.task_id))throw Error('Invalid renderer task ID');return json({taskId:d.task_id});
  }
  if(!uuid.test(input.taskId||''))return json({error:'Invalid task ID.'},400);
  if(!['status','download'].includes(input.action))return json({error:'Unsupported action.'},400);

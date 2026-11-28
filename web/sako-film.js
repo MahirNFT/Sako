@@ -37,7 +37,7 @@ async function call(input,download=false,code=''){
  if(!r.ok){if(r.status===401){signedIn=false;rendererReady=false;running=false;$('connection').open=true;$('sessionStatus').textContent='Sign in to continue.';paint();}let msg='Request failed ('+r.status+')';try{msg=(await r.json()).error||msg;}catch{}const e=Error(msg);e.http=r.status;throw e;}return download?r.blob():r.json();
 }
 async function download(id,name){try{const blob=await call({action:'download',taskId:id,file:name},true);const link=document.createElement('a');const url=URL.createObjectURL(blob);link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}catch(e){status(e.message);}}
-async function probeRenderer(){rendererReady=false;try{await call({action:'check'});rendererReady=true;$('connection').open=false;$('sessionStatus').textContent='Signed in · Renderer connected.';}catch(e){$('connection').open=true;$('sessionStatus').textContent=e.message;}paint();}
+async function probeRenderer(){rendererReady=false;try{const result=await call({action:'check'});rendererReady=true;if(result.capabilities?.native){for(const option of $('source').options)option.disabled=!result.capabilities[option.value];if($('source').selectedOptions[0]?.disabled){const available=[...$('source').options].find(o=>!o.disabled);if(available)$('source').value=available.value;}updateMode();if(!result.capabilities.local&&!result.capabilities.pexels)$('sourceHelp').textContent='Add a local MP4 on your rendering device before creating video.';}$('connection').open=false;$('sessionStatus').textContent='Signed in · Renderer connected.';}catch(e){$('connection').open=true;$('sessionStatus').textContent=e.message;}paint();}
 async function restoreSession(){
  authBusy=true;paint();
  try{await call({action:'session'});signedIn=true;$('sessionStatus').textContent='Signed in on this device.';await probeRenderer();}
@@ -54,15 +54,15 @@ $('login').addEventListener('click',async()=>{
 });
 $('key').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('login').click();}});
 $('logout').addEventListener('click',async()=>{if(authBusy||busy||active)return;authBusy=true;running=false;paint();try{await call({action:'logout'});signedIn=false;rendererReady=false;$('connection').open=true;clearTimeout(timer);$('sessionStatus').textContent='Signed out.';}catch(e){$('sessionStatus').textContent=e.message;}finally{authBusy=false;paint();}});
-function updateMode(){const mode=$('mode').value,video=mode==='videos';$('topic').hidden=!video;$('editing').hidden=!video;$('subject').required=video;$('terms').required=video;$('captionToggle').hidden=!video;$('studioTitle').textContent=video?'Film Studio':mode==='audio'?'Voice Studio':'Subtitle Studio';$('studioIntro').textContent=video?'Turn your script into a narrated stock-footage video.':mode==='audio'?'Turn written text into spoken narration.':'Create subtitle files from your narration.';$('start').textContent=video?'Create video':mode==='audio'?'Create narration':'Create subtitles';}
+function updateMode(){const mode=$('mode').value,video=mode==='videos';$('topic').hidden=!video;$('editing').hidden=!video;$('subject').required=video;$('terms').required=video&&$('source').value!=='local';$('stockTerms').hidden=!video||$('source').value==='local';$('sourceHelp').textContent=$('source').value==='local'?'Uses one owner-provided MP4 on the renderer, looped to match the narration. No stock API key required.':'Requires a configured stock provider.';$('captionToggle').hidden=!video;$('studioTitle').textContent=video?'Film Studio':mode==='audio'?'Voice Studio':'Subtitle Studio';$('studioIntro').textContent=video?'Turn your script into a narrated stock-footage video.':mode==='audio'?'Turn written text into spoken narration.':'Create subtitle files from your narration.';$('start').textContent=video?'Create video':mode==='audio'?'Create narration':'Create subtitles';}
 const requestedMode=new URLSearchParams(location.search).get('mode');if(['videos','audio','subtitle'].includes(requestedMode))$('mode').value=requestedMode;
-$('mode').addEventListener('change',updateMode);updateMode();
+$('mode').addEventListener('change',updateMode);$('source').addEventListener('change',updateMode);updateMode();
 $('check').addEventListener('click',async()=>{if(busy)return;busy=true;paint();try{await probeRenderer();status(rendererReady?'Renderer connected.':'Renderer not connected. See account settings.');}catch(e){status(e.message);}finally{busy=false;paint();}});
 async function next(){
  if(busy||active||blocked||!running||!queue.length){if(!queue.length)running=false;paint();return;}
  const job=queue.shift();busy=true;paint();$('progress').value=0;$('files').replaceChildren();$('task').value='';status('Submitting job '+job.number+'…');
  try{const d=await call(job.input);job.id=d.taskId;active=job;$('task').value=d.taskId;status('Job accepted by renderer.');}
- catch(e){running=false;const rejected=[400,401,403,415,503].includes(e.http);if(rejected){queue.unshift(job);}else{blocked=true;history.push({...job,state:'submission unconfirmed; inspect renderer before retrying'});}status(e.message+' — queue paused.');}
+ catch(e){running=false;const rejected=[400,401,403,415,429,503].includes(e.http);if(rejected){queue.unshift(job);}else{blocked=true;history.push({...job,state:'submission unconfirmed; inspect renderer before retrying'});}status(e.message+' — queue paused.');}
  finally{busy=false;paint();if(active)refresh();}
 }
 async function refresh(){

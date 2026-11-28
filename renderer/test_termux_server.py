@@ -14,6 +14,16 @@ class Test(unittest.TestCase):
         self.assertRaises(ValueError,r.validate,"audio",{"video_script":"", "voice_name":"en-US-GuyNeural"})
         self.assertRaises(ValueError,r.validate,"videos",{"video_script":"hello","voice_name":"en-US-GuyNeural","video_source":"aigei"})
         self.assertEqual(r.validate("audio",{"video_script":"hello","voice_name":"en-US-GuyNeural"})["video_script"],"hello")
+    def test_local_clip(self):
+        old=r.ROOT
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                r.ROOT=pathlib.Path(tmp)
+                body={"video_script":"hello","voice_name":"en-US-GuyNeural","video_source":"local","video_aspect":"9:16"}
+                self.assertRaises(ValueError,r.validate,"videos",body)
+                (r.ROOT/"local-clip.mp4").write_bytes(b"test")
+                self.assertEqual(r.validate("videos",body)["video_source"],"local")
+        finally:r.ROOT=old
     def test_private_http(self):
         r.KEY="test-secret-only-not-production"
         s=r.ThreadingHTTPServer(("127.0.0.1",0),r.Handler)

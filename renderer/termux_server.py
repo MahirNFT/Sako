@@ -59,11 +59,17 @@ def validate(mode, body):
     if voice not in VOICES:
         raise ValueError("Unsupported voice")
     if mode == "videos":
-        if body.get("video_source") != "pexels" or not PEXELS:
-            raise ValueError("Configure a Pexels API key on the phone for video jobs.")
-        terms = body.get("video_terms")
-        if not isinstance(terms, list) or not terms or not isinstance(terms[0], str) or not 1 <= len(terms[0]) <= 80:
-            raise ValueError("Enter a stock footage keyword.")
+        source=body.get("video_source")
+        if source=="local":
+            clip=ROOT/"local-clip.mp4"
+            if not clip.is_file() or clip.is_symlink() or not 0<clip.stat().st_size<=MAX_FILE:
+                raise ValueError("Install a local MP4 clip of up to 40 MiB on the renderer.")
+        elif source=="pexels" and PEXELS:
+            terms=body.get("video_terms")
+            if not isinstance(terms,list) or not terms or not isinstance(terms[0],str) or not 1<=len(terms[0])<=80:
+                raise ValueError("Enter a stock footage keyword.")
+        else:
+            raise ValueError("Choose local footage or configure Pexels.")
         if body.get("video_aspect") not in {"9:16","16:9","1:1"}:
             raise ValueError("Unsupported format")
     return body
@@ -113,7 +119,16 @@ def render(jid, mode, body):
         if mode=="videos":
             duration=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1","narration.mp3"],cwd=folder,timeout=20,text=True))
             if not 0<duration<=60: raise RuntimeError("Narration exceeds 60 seconds")
-            fetch_clip(body["video_terms"][0],body["video_aspect"],folder/"stock.mp4")
+            if body["video_source"]=="local":
+                # Fixed owner-provisioned file only; no request-controlled file paths.
+                clip=ROOT/"local-clip.mp4"
+                if clip.is_symlink() or not clip.is_file():raise RuntimeError("Missing local clip")
+                with clip.open("rb") as src,(folder/"stock.mp4").open("wb") as dst:
+                    data=src.read(MAX_FILE+1)
+                    if not 0<len(data)<=MAX_FILE:raise RuntimeError("Local clip exceeds size limit")
+                    dst.write(data)
+            else:
+                fetch_clip(body["video_terms"][0],body["video_aspect"],folder/"stock.mp4")
             update(jid,progress=60)
             w,h={"9:16":(720,1280),"16:9":(1280,720),"1:1":(720,720)}[body["video_aspect"]]
             if body.get("video_fit_mode")=="contain":
@@ -122,7 +137,7 @@ def render(jid, mode, body):
                 vf=f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
             vf+=",setsar=1,fps=24"
             # Captions are exported separately; burn-in, transitions and multiple clips are not implemented.
-            execute(["ffmpeg","-hide_banner","-loglevel","error","-y","-stream_loop","-1","-i","stock.mp4","-i","narration.mp3",
+            execute(["ffmpeg","-hide_banner","-loglevel","error","-y","-stream_loop","-1","-protocol_whitelist","file","-f","mov","-i","stock.mp4","-i","narration.mp3",
                      "-map","0:v:0","-map","1:a:0","-vf",vf,"-filter_threads","1","-t",str(duration),"-c:v","libx264",
                      "-preset","ultrafast","-threads","2","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart","video.mp4"],folder)
             result["videos"]=["/tasks/"+jid+"/video.mp4"]
@@ -154,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.auth():return
         if self.path=="/api/v1/tasks":
-            with LOCK: data={"tasks":[dict(j) for j in JOBS.values()]}
+            with LOCK: data={"tasks":[dict(j) for j in JOBS.values()],"capabilities":{"native":True,"local":(ROOT/"local-clip.mp4").is_file(),"pexels":bool(PEXELS),"pixabay":False,"quality":"720p"}}
             return self.send_json(data)
         match=re.fullmatch(r"/api/v1/tasks/([a-f0-9-]{36})",self.path)
         if match:
@@ -182,8 +197,9 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get("Content-Length","0"))
             if not 0<n<=20000:raise ValueError()
             body=validate(mode,json.loads(self.rfile.read(n)))
-        except (ValueError,TypeError):
-            return self.send_json({"error":"Invalid or unsupported job. Check script, voice and stock settings."},400)
+        except (ValueError,TypeError,OSError) as e:
+            message=str(e) if isinstance(e,ValueError) and str(e).startswith(("Install a local","Choose local","Use a script","Enter a stock")) else "Invalid or unsupported job. Check script, voice and footage settings."
+            return self.send_json({"error":message},400)
         with LOCK:
             if ACTIVE or len(JOBS)>=20 or shutil.disk_usage(ROOT).free<1024**3:
                 return self.send_json({"error":"Phone is busy or local storage limit reached"},429)

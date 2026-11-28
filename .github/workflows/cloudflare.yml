@@ -94,3 +94,6 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://sako.eddieaman475.workers.dev' -H 'Content-Type: application/json' --data '{}' https://sako.eddieaman475.workers.dev/api/sako/creative)" = 401
           curl -fsSL https://sako.eddieaman475.workers.dev/sako-film.html | grep -q 'Film Studio'
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://sako.eddieaman475.workers.dev' -H 'Content-Type: application/json' --data '{}' https://sako.eddieaman475.workers.dev/api/sako/film)" = 401
+
+          curl -fsSL https://sako.eddieaman475.workers.dev/sako-home.html | grep -q "What will you create?"
+          curl -fsSL https://sako.eddieaman475.workers.dev/sako-workspace.css | grep -q "tool-card"

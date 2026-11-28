@@ -7,7 +7,7 @@ await patch('components/StandaloneShell.js',s=>{
  s=replaceOnce(s,'if (!apiKey) {\n    return <ApiKeyModal onSave={handleKeySave} locale={locale} />;\n  }','// Cloud preview: never prompt for provider credentials.');
  s=replaceOnce(s,"const stored = localStorage.getItem(STORAGE_KEY);","const stored = null;");
  s=replaceOnce(s,'onClick={() => setShowSettings(true)}','disabled title="Provider settings disabled in preview"');
- s=replaceOnce(s,'{/* Main Body Layout: Left Sidebar + Studio Content Area */}','<div role="status" className="shrink-0 px-4 py-2 bg-cyan-950 text-cyan-100 text-xs text-center">SAKO studio preview · Reference images stay on this device. <a href="/sako-create.html" className="font-bold underline">Open AI image lab</a> · <a href="/sako-film.html" className="font-bold underline">Film Studio</a>. Legacy generation tools are not connected.</div>\n      {/* Main Body Layout: Left Sidebar + Studio Content Area */}');
+ s=replaceOnce(s,'{/* Main Body Layout: Left Sidebar + Studio Content Area */}','<div role="status" className="shrink-0 px-4 py-2 bg-cyan-950 text-cyan-100 text-xs text-center">SAKO studio preview · <a href="/sako-home.html" className="font-bold underline">Create workspace</a> · <a href="/sako-create.html" className="font-bold underline">Image Lab</a> · <a href="/sako-film.html" className="font-bold underline">Film Studio</a>. Legacy generation tools are not connected.</div>\n      {/* Main Body Layout: Left Sidebar + Studio Content Area */}');
  return s;
 });
 // Preview-only reference image import; no network upload or provider credentials.
@@ -39,7 +39,7 @@ await writeFile(resolve(root,'app/api/sako/creative/route.js'),"import { env } f
 await mkdir(resolve(root,'app/api/sako/film'),{recursive:true});
 await writeFile(resolve(root,'app/api/sako/film/logic.js'),await readFile(resolve('scripts/film-route.mjs'),'utf8'));
 await writeFile(resolve(root,'app/api/sako/film/route.js'),"import { env } from 'cloudflare:workers';\nimport { handleFilm } from './logic.js';\nexport async function POST(request){return handleFilm(request,env);}\n");
-for(const name of ['sako-create.html','sako-create.js','sako-creative.html','sako-creative.js','sako-film.html','sako-film.js'])await writeFile(resolve(root,'public',name),await readFile(resolve('web',name),'utf8'));
+for(const name of ['sako-create.html','sako-create.js','sako-creative.html','sako-creative.js','sako-film.html','sako-film.js','sako-home.html','sako-workspace.css'])await writeFile(resolve(root,'public',name),await readFile(resolve('web',name),'utf8'));
 await patch('middleware.js',s=>{
  s=replaceOnce(s,"const url = request.nextUrl;","const url = request.nextUrl;\n    if (!['/api/sako/generate','/api/sako/creative','/api/sako/film'].includes(url.pathname) && (url.pathname === '/api' || url.pathname.startsWith('/api/'))) return addSecurityHeaders(NextResponse.json({error:'Cloud preview: provider APIs disabled'},{status:503}));");
  return replaceOnce(s,"connect-src 'self' https://muapi.ai https://*.muapi.ai;","connect-src 'self'; form-action 'self'; frame-ancestors 'none';");

@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/cloudflare.yml'
       - 'scripts/**'
+      - 'web/**'
       - 'upstream'
       - '.gitmodules'
   workflow_dispatch:
@@ -70,3 +71,5 @@ jobs:
           done
           grep -q 'SAKO' /tmp/sako-live.html
           test "$(curl -s -o /dev/null -w '%{http_code}' https://sako.eddieaman475.workers.dev/api/v1/preview-check)" = 503
+          curl -fsSL https://sako.eddieaman475.workers.dev/sako-create.html | grep -q 'Image Lab'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://sako.eddieaman475.workers.dev' -H 'Content-Type: application/json' --data '{}' https://sako.eddieaman475.workers.dev/api/sako/generate)" = 401

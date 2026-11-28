@@ -1,3 +1,4 @@
+import {runAI,BusyError,validateImage} from './runtime.mjs';
 import {equal,COOKIE,validSession} from './owner-session.mjs';
 const MODELS=Object.freeze({instant:'@cf/black-forest-labs/flux-2-klein-4b',signature:'@cf/black-forest-labs/flux-2-klein-9b',ultra:'@cf/black-forest-labs/flux-2-dev'});
 const available=env=>['instant',...['signature','ultra'].filter(m=>(env.SAKO_IMAGE_VERIFIED_V1||'').split(',').includes(m))];
@@ -41,12 +42,11 @@ export async function handleImage(request,env){
   }
   try{
     const encoded=new Response(form);
-    const result=await env.AI.run(MODELS[mode],{multipart:{body:encoded.body,contentType:encoded.headers.get('content-type')}});
+    const result=await runAI(env,MODELS[mode],{multipart:{body:encoded.body,contentType:encoded.headers.get('content-type')}});
     const image=result?.image||result?.result?.image;
-    if(typeof image!=='string'||!image||image.length>10000000||! /^[A-Za-z0-9+/]+={0,2}$/.test(image))return reply({error:'Provider returned no valid image.'},502);
-    let prefix;try{prefix=atob(image.slice(0,16));}catch{return reply({error:'Invalid generated image.'},502);}
-    const mime=prefix.startsWith('\xFF\xD8\xFF')?'image/jpeg':prefix.startsWith('\x89PNG\r\n\x1a\n')?'image/png':prefix.startsWith('RIFF')&&prefix.slice(8,12)==='WEBP'?'image/webp':null;
-    if(!mime)return reply({error:'Unsupported generated image format.'},502);
+    let checked;try{checked=validateImage(image);}catch{return reply({error:'Provider returned an invalid or incomplete image.',code:'INVALID_ARTIFACT'},502);}
+    const {mime,bytes}=checked;
+    if(request.headers.get('accept')==='application/octet-stream')return new Response(bytes,{headers:{'Content-Type':mime,'Content-Length':String(bytes.byteLength),'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-SAKO-Mode':mode}});
     return reply({image:'data:'+mime+';base64,'+image,model:MODELS[mode],mode,width:sizes[input.ratio][0],height:sizes[input.ratio][1]});
-  }catch(e){const quota=/quota|neuron|rate.limit|daily.limit|1031|429/i.test(String(e?.message||''));return reply({error:quota?'Cloudflare AI quota reached. No paid fallback was attempted.':'Cloudflare image inference failed. Try a smaller reference or retry later.',code:quota?'QUOTA':'AI_INFERENCE'},quota?429:502);}
+  }catch(e){if(e instanceof BusyError)return reply({error:'AI engine busy. Try again shortly.',code:'BUSY'},429);const quota=/quota|neuron|rate.limit|daily.limit|1031|429/i.test(String(e?.message||''));return reply({error:quota?'Cloudflare AI quota reached. No paid fallback was attempted.':'Cloudflare image inference failed. Try a smaller reference or retry later.',code:quota?'QUOTA':'AI_INFERENCE'},quota?429:502);}
 }

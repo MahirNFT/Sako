@@ -22,7 +22,7 @@ function paint(){
  $('login').disabled=authBusy||busy;$('logout').disabled=authBusy||busy||!!active;
  $('connectionState').textContent=authBusy?'Checking access…':!signedIn?'Sign in to your private workspace.':rendererReady?'Connected · Ready to create':'Signed in · Renderer connection required';
  $('createHint').textContent=rendererReady?'Your output will appear below.':'Creation requires a connected renderer.';
- $('signin').hidden=signedIn;$('logout').hidden=!signedIn;
+ $('signin').hidden=signedIn||authBusy;$('logout').hidden=!signedIn;
  $('task').readOnly=!!active;
  listing.textContent=queue.length+' waiting · '+history.length+' finished or unresolved'+(active?' · rendering job '+active.number:'')+(blocked?' · submission outcome uncertain; check renderer before continuing':'');
  results.replaceChildren();

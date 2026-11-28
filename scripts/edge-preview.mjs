@@ -34,9 +34,11 @@ await writeFile(resolve(root,'app/api/[[...path]]/route.js'),"const disabled=()=
 await mkdir(resolve(root,'app/api/sako/generate'),{recursive:true});
 await writeFile(resolve(root,'app/api/sako/generate/route.js'),await readFile(resolve('scripts/generation-route.mjs'),'utf8'));
 await mkdir(resolve(root,'app/api/sako/creative'),{recursive:true});
+await writeFile(resolve(root,'app/api/sako/creative/owner-session.mjs'),await readFile(resolve('scripts/owner-session.mjs'),'utf8'));
 await writeFile(resolve(root,'app/api/sako/creative/logic.js'),await readFile(resolve('scripts/creative-route.mjs'),'utf8'));
 await writeFile(resolve(root,'app/api/sako/creative/route.js'),"import { env } from 'cloudflare:workers';\nimport { handleCreative } from './logic.js';\nexport async function POST(request){return handleCreative(request,env);}\n");
 await mkdir(resolve(root,'app/api/sako/film'),{recursive:true});
+await writeFile(resolve(root,'app/api/sako/film/owner-session.mjs'),await readFile(resolve('scripts/owner-session.mjs'),'utf8'));
 await writeFile(resolve(root,'app/api/sako/film/logic.js'),await readFile(resolve('scripts/film-route.mjs'),'utf8'));
 await writeFile(resolve(root,'app/api/sako/film/route.js'),"import { env } from 'cloudflare:workers';\nimport { handleFilm } from './logic.js';\nexport async function POST(request){return handleFilm(request,env);}\n");
 for(const name of ['sako-create.html','sako-create.js','sako-creative.html','sako-creative.js','sako-film.html','sako-film.js','sako-home.html','sako-workspace.css'])await writeFile(resolve(root,'public',name),await readFile(resolve('web',name),'utf8'));

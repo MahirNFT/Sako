@@ -12,3 +12,6 @@ The deployed SAKO Worker now declares `RENDER_RELAY` using `bindings.worker({wor
 
 ## Workers transport compatibility
 Cloudflare Workers rejects `redirect: error` during Request construction. The gateway now uses `redirect: manual` and explicitly rejects all 3xx responses without forwarding secrets or trying a public fallback. The supervisor distinguishes a reachable queue from a recent Android heartbeat. Neither a successful health response nor a successful software test proves that a video was rendered.
+
+## Durable local state (Reliability 4.0)
+The proposed renderer stores private job metadata atomically in job-state/ before acknowledging submission, and records progress and completion. On restart, previously running jobs become explicitly interrupted rather than silently disappearing or automatically being duplicated. Completed jobs can be retrieved after restart. Cloud jobs pass a stable request ID; reuse with a different payload is rejected. Successful cloud delivery is acknowledged locally, and only acknowledged completed jobs are automatically pruned when the 20-record limit is reached. Older or failed/unacknowledged jobs are preserved, so manual cleanup may still be needed. This change requires updating both Python processes together after the current render is finished. Local persistence is not yet a fully automatic resumption mechanism.

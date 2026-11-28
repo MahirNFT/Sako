@@ -38,7 +38,7 @@ def run_job(job):
     saved=json.loads(JOURNAL.read_text()) if JOURNAL.exists() else {}
     if saved.get("id")!=jid:
         store({"id":jid,"localId":None})
-        try:lid=local(job["mode"],job["body"])["task_id"]
+        try:lid=local(job["mode"],{**job["body"],"request_id":jid})["task_id"]
         except Exception:
             # Submission outcome may be uncertain; never blindly duplicate it.
             cloud(path+"fail",{});JOURNAL.unlink(missing_ok=True);return
@@ -69,7 +69,10 @@ def run_job(job):
                 if not data:break
                 cloud(path+"files/"+p.name+"/"+str(i),data,"PUT",{"Content-Type":"application/octet-stream","x-file-size":str(total)})
                 i+=1
-    cloud(path+"finish",{});JOURNAL.unlink(missing_ok=True);print("SAKO job delivered:",jid,flush=True)
+    cloud(path+"finish",{})
+    try:local("tasks/"+lid+"/delivered",{})
+    except Exception:print("Local delivery acknowledgment pending.",flush=True)
+    JOURNAL.unlink(missing_ok=True);print("SAKO job delivered:",jid,flush=True)
 def main():
     with (ROOT/"agent.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)

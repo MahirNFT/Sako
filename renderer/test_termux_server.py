@@ -34,4 +34,27 @@ class Test(unittest.TestCase):
             self.assertEqual(cm.exception.code,401)
             with urllib.request.urlopen(urllib.request.Request(url,headers={"x-api-key":r.KEY}),timeout=3) as f:self.assertEqual(json.load(f)["status"],200)
         finally:s.shutdown();s.server_close();thread.join()
+    def test_job_recovery_and_delivered_cleanup(self):
+        old=r.ROOT;oldjobs=r.JOBS.copy();oldactive=r.ACTIVE
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                r.ROOT=pathlib.Path(tmp)
+                a="00000000-0000-4000-8000-000000000001"
+                b="00000000-0000-4000-8000-000000000002"
+                r.save_job({"task_id":a,"state":4,"progress":60})
+                r.save_job({"task_id":b,"state":1,"progress":100,"delivered":True})
+                r.recover_jobs()
+                self.assertEqual(r.JOBS[a]["state"],-1)
+                self.assertEqual(r.JOBS[b]["state"],1)
+                self.assertFalse(r.ACTIVE)
+                r.JOBS[a]["delivered"]=False
+                for i in range(18):
+                    jid="00000000-0000-4000-8000-"+str(10+i).zfill(12)
+                    r.JOBS[jid]={"task_id":jid,"state":1,"delivered":False}
+                r.prune_delivered()
+                self.assertIn(a,r.JOBS)
+                self.assertNotIn(b,r.JOBS)
+                self.assertEqual(len(r.JOBS),19)
+        finally:
+            r.ROOT=old;r.JOBS.clear();r.JOBS.update(oldjobs);r.ACTIVE=oldactive
 if __name__=="__main__":unittest.main()

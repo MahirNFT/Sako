@@ -4,8 +4,8 @@
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
- <application android:label="SAKO Renderer" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:networkSecurityConfig="@xml/network_security_config" android:usesCleartextTraffic="false" android:icon="@drawable/ic_sako">
-  <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
-  <service android:name=".RendererService" android:exported="false" android:foregroundServiceType="dataSync"/>
+ <application android:label="SAKO" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:networkSecurityConfig="@xml/network_security_config" android:usesCleartextTraffic="false" android:icon="@drawable/ic_sako">
+  <activity android:name="com.sako.renderer.MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
+  <service android:name="com.sako.renderer.RendererService" android:exported="false" android:foregroundServiceType="dataSync"/>
  </application>
 </manifest>

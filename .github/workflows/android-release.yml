@@ -1,0 +1,57 @@
+name: SAKO Android Signed Release
+on:
+  push:
+    branches: [main, reliability-4-durable-renderer]
+    paths:
+      - 'android-renderer/**'
+      - '.github/workflows/android-release.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sako-signed-android
+  cancel-in-progress: false
+jobs:
+  signed-apk:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/reliability-4-durable-renderer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: android-renderer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Build and test unsigned release
+        run: gradle --no-daemon testReleaseUnitTest lintRelease assembleRelease
+      - name: Sign and verify permanent release certificate
+        env:
+          SAKO_SIGNING_KEYSTORE_B64: ${{ secrets.SAKO_SIGNING_KEYSTORE_B64 }}
+          SAKO_SIGNING_PASSWORD: ${{ secrets.SAKO_SIGNING_PASSWORD }}
+          SAKO_SIGNING_CERT_SHA256: ${{ secrets.SAKO_SIGNING_CERT_SHA256 }}
+        run: bash sign-release.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SAKO-release-lint-report
+          path: android-renderer/app/build/reports/lint-results-release.*
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SAKO-signed-release
+          path: |
+            android-renderer/signed-output/*.apk
+            android-renderer/signed-output/SHA256SUMS
+            android-renderer/signed-output/SIGNER-SHA256.txt
+          if-no-files-found: error

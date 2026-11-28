@@ -215,7 +215,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.auth():return
         if self.path=="/api/v1/tasks":
-            with LOCK: data={"tasks":[dict(j) for j in JOBS.values()],"capabilities":{"native":True,"local":(ROOT/"local-clip.mp4").is_file(),"pexels":bool(PEXELS),"pixabay":False,"quality":"720p"}}
+            with LOCK: data={"tasks":[dict(j) for j in JOBS.values()],"capabilities":{"native":True,"durableJobs":True,"local":(ROOT/"local-clip.mp4").is_file(),"pexels":bool(PEXELS),"pixabay":False,"quality":"720p"}}
             return self.send_json(data)
         match=re.fullmatch(r"/api/v1/tasks/([a-f0-9-]{36})",self.path)
         if match:
@@ -251,7 +251,8 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get("Content-Length","0"))
             if not 0<n<=20000:raise ValueError()
             raw=json.loads(self.rfile.read(n))
-            body=validate(mode,raw)
+            if not isinstance(raw,dict):raise ValueError()
+            body=raw
             requested=body.pop("request_id",None)
             if requested is not None and (not isinstance(requested,str) or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",requested)):raise ValueError()
             fingerprint=hashlib.sha256(json.dumps([mode,body],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
@@ -262,6 +263,9 @@ class Handler(BaseHTTPRequestHandler):
             if requested and requested in JOBS:
                 if JOBS[requested].get("fingerprint")!=fingerprint:return self.send_json({"error":"Request ID conflict"},409)
                 return self.send_json({"task_id":requested})
+            try:validate(mode,body)
+            except (ValueError,TypeError,OSError) as e:
+                return self.send_json({"error":str(e)[:200] if isinstance(e,ValueError) else "Invalid job"},400)
             prune_delivered()
             if ACTIVE or len(JOBS)>=20 or shutil.disk_usage(ROOT).free<1024**3:
                 return self.send_json({"error":"Phone is busy or local storage limit reached"},429)

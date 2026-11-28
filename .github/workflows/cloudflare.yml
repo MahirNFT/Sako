@@ -46,7 +46,7 @@ jobs:
           rm -f vite.config.mjs
           npx --yes vinext@1.4.7 init --platform=cloudflare --name sako --cdn-cache=none --data-cache=none --image-optimization=none --no-prerender --no-install
           # Resolve the framework and its Vite peers in a single npm transaction.
-          npm pkg set 'devDependencies.vite=8.3.0' 'devDependencies.@vitejs/plugin-react=6.3.0' 'dependencies.vinext=1.4.7'
+          npm pkg set 'devDependencies.vite=8.3.0' 'devDependencies.@vitejs/plugin-react=6.3.0' 'dependencies.vinext=1.4.7' 'devDependencies.@babel/core=^7.29.0' 'devDependencies.@babel/plugin-transform-runtime=^7.29.0'
           npm install --no-audit --no-fund
           npm ls vite vinext @vitejs/plugin-react --depth=0
       - name: Build and validate Worker

@@ -7,7 +7,10 @@ for(const name of ['SAKO_ACCESS_KEY','GEMINI_API_KEY']){
  const data=await res.json();if(!res.ok||!data.success)throw Error('Cloudflare secret installation failed for '+name+' (HTTP '+res.status+')');
  console.log('Installed '+name+' as encrypted Worker secret.');
 }
-// Validate metadata access without performing billed generation.
-const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite',{headers:{'x-goog-api-key':process.env.GEMINI_API_KEY},redirect:'error'});
-if(!res.ok)throw Error('Gemini model metadata check failed (HTTP '+res.status+').');
-console.log('Gemini model metadata accessible. Inference not tested.');
+// Metadata is not evidence of generation. The separate live smoke check verifies output.
+let available=0;
+for(const model of ['gemini-3.5-flash-lite','gemini-3.1-flash-lite']){
+ const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model,{headers:{'x-goog-api-key':process.env.GEMINI_API_KEY},redirect:'error',signal:AbortSignal.timeout(15000)});
+ console.log('Model metadata',model,'HTTP',res.status);if(res.ok)available++;await res.body?.cancel();
+}
+if(!available)throw Error('Neither configured Gemini model is accessible.');

@@ -28,9 +28,12 @@ await mkdir(resolve(root,'app/api/[[...path]]'),{recursive:true});
 await writeFile(resolve(root,'app/api/[[...path]]/route.js'),"const disabled=()=>Response.json({error:'Generation and provider APIs are disabled in the SAKO preview.'},{status:503,headers:{'Cache-Control':'no-store'}}); export {disabled as GET,disabled as POST,disabled as PUT,disabled as PATCH,disabled as DELETE,disabled as OPTIONS};\n");
 await mkdir(resolve(root,'app/api/sako/generate'),{recursive:true});
 await writeFile(resolve(root,'app/api/sako/generate/route.js'),await readFile(resolve('scripts/generation-route.mjs'),'utf8'));
-for(const name of ['sako-create.html','sako-create.js'])await writeFile(resolve(root,'public',name),await readFile(resolve('web',name),'utf8'));
+await mkdir(resolve(root,'app/api/sako/creative'),{recursive:true});
+await writeFile(resolve(root,'app/api/sako/creative/logic.js'),await readFile(resolve('scripts/creative-route.mjs'),'utf8'));
+await writeFile(resolve(root,'app/api/sako/creative/route.js'),"import { env } from 'cloudflare:workers';\nimport { handleCreative } from './logic.js';\nexport async function POST(request){return handleCreative(request,env);}\n");
+for(const name of ['sako-create.html','sako-create.js','sako-creative.html','sako-creative.js'])await writeFile(resolve(root,'public',name),await readFile(resolve('web',name),'utf8'));
 await patch('middleware.js',s=>{
- s=replaceOnce(s,"const url = request.nextUrl;","const url = request.nextUrl;\n    if (url.pathname !== '/api/sako/generate' && (url.pathname === '/api' || url.pathname.startsWith('/api/'))) return addSecurityHeaders(NextResponse.json({error:'Cloud preview: provider APIs disabled'},{status:503}));");
+ s=replaceOnce(s,"const url = request.nextUrl;","const url = request.nextUrl;\n    if (!['/api/sako/generate','/api/sako/creative'].includes(url.pathname) && (url.pathname === '/api' || url.pathname.startsWith('/api/'))) return addSecurityHeaders(NextResponse.json({error:'Cloud preview: provider APIs disabled'},{status:503}));");
  return replaceOnce(s,"connect-src 'self' https://muapi.ai https://*.muapi.ai;","connect-src 'self'; form-action 'self'; frame-ancestors 'none';");
 });
 await patch('app/layout.js',s=>replaceOnce(s,'SAKO — Creative Intelligence Studio','SAKO — Creative Intelligence Studio | Cloud Preview'));

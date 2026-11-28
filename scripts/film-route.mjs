@@ -55,8 +55,10 @@ export async function handleFilm(request,env,fetchImpl=fetch){
  const transport=bound?'service-binding':'https';
  const call=async(path,body)=>{
   const target=new URL('/api/v1/'+path,base);
-  const opts={method:body?'POST':'GET',headers:{'x-api-key':rendererKey,'User-Agent':'SAKO-Film-Gateway/1.0',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(25000)};
-  return bound?env.RENDER_RELAY.fetch(new Request(target,opts)):fetchImpl(target,opts);
+  const opts={method:body?'POST':'GET',headers:{'x-api-key':rendererKey,'User-Agent':'SAKO-Film-Gateway/1.0',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'manual',signal:AbortSignal.timeout(25000)};
+  const response=await (bound?env.RENDER_RELAY.fetch(new Request(target,opts)):fetchImpl(target,opts));
+  if(response.status>=300&&response.status<400){await response.body?.cancel();throw Error('Renderer redirect blocked');}
+  return response;
  };
  const get=async(path,body)=>{const r=await call(path,body);if(!r.ok){const status=r.status;await r.body?.cancel();throw Error('Renderer HTTP '+status);}const d=await r.json();if(d.status!==200||!d.data)throw Error('Invalid renderer response');return d.data;};
  try{
@@ -76,5 +78,5 @@ export async function handleFilm(request,env,fetchImpl=fetch){
  const ext=input.file.split('.').pop().toLowerCase();const mime=({mp4:'video/mp4',mp3:'audio/mpeg',wav:'audio/wav',srt:'application/x-subrip',vtt:'text/vtt'})[ext];
  const bytes=Number(r.headers.get('content-length'));if(!Number.isFinite(bytes)||bytes<=0||bytes>100*1024*1024){await r.body.cancel();return json({error:'Artifact exceeds browser download limit.'},413);}
  return new Response(r.body,{headers:{'Content-Type':mime,'Content-Disposition':'attachment; filename="'+input.file+'"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
- }catch(e){if(bound){const upstream=/^Renderer HTTP (\d{3})$/.exec(String(e?.message||''));return json({error:upstream?'Private renderer returned HTTP '+upstream[1]+'.':'Private renderer connection failed. Please refresh shortly.',code:upstream?'RELAY_HTTP':'RELAY_TRANSPORT',...(upstream?{upstreamStatus:Number(upstream[1])}:{}),transport},502);}return json({error:/^Renderer HTTP \d+$/.test(e.message)?e.message:'Renderer unavailable or invalid response. Check the private service.'},502);}
+ }catch(e){if(bound){const upstream=/^Renderer HTTP (\d{3})$/.exec(String(e?.message||''));return json({error:upstream?'Private renderer returned HTTP '+upstream[1]+'.':'Private renderer connection failed. Please refresh shortly.',code:upstream?'RELAY_HTTP':e.message==='Renderer redirect blocked'?'RELAY_REDIRECT':'RELAY_TRANSPORT',...(upstream?{upstreamStatus:Number(upstream[1])}:{}),transport},502);}return json({error:/^Renderer HTTP \d+$/.test(e.message)?e.message:'Renderer unavailable or invalid response. Check the private service.'},502);}
 }

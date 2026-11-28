@@ -9,3 +9,6 @@ The authenticated task listing now reports `online`, `queueAvailable` and `lastS
 
 ## Private Worker transport
 The deployed SAKO Worker now declares `RENDER_RELAY` using `bindings.worker({worker:'sako-render-agent'})`. The production relay URL is matched exactly and routed via the service binding for health, submission, status and downloads. The existing renderer key is still required. Missing bindings fail closed; no public network fallback is attempted for this relay. The live deployment must confirm `transport: service-binding` and queue availability separately from the actual Android heartbeat. This does not make an offline phone an available rendering device.
+
+## Workers transport compatibility
+Cloudflare Workers rejects `redirect: error` during Request construction. The gateway now uses `redirect: manual` and explicitly rejects all 3xx responses without forwarding secrets or trying a public fallback. The supervisor distinguishes a reachable queue from a recent Android heartbeat. Neither a successful health response nor a successful software test proves that a video was rendered.

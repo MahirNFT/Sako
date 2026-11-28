@@ -34,8 +34,12 @@ def local_status():
 
 def relay_status():
     try:
-        req(CLOUD+"/api/v1/tasks",KEY)
-        return "ONLINE (recent Android heartbeat confirmed)"
+        data=req(CLOUD+"/api/v1/tasks",KEY)
+        if data.get("online") is True:
+            return "ONLINE (recent Android heartbeat confirmed)"
+        if data.get("queueAvailable") is True:
+            return "OFFLINE (cloud queue available; no recent Android heartbeat)"
+        return "UNKNOWN (relay returned no heartbeat status)"
     except urllib.error.HTTPError as e:
         return "HTTP "+str(e.code)+(" (waiting for Android heartbeat)" if e.code==503 else "")
     except Exception as e:

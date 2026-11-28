@@ -6,3 +6,5 @@ test('image studio controls correspond to unique DOM IDs and generation stays di
 test('image lab palette stays monochrome and all assets are included',()=>{const css=read('web/sako-image.css');for(const m of css.matchAll(/#([0-9a-f]{6})(?![0-9a-f])/gi))assert.equal(m[1].slice(0,2).repeat(3),m[1]);const overlay=read('scripts/edge-preview.mjs');assert.ok(overlay.includes("'sako-image.css'"));assert.ok(overlay.includes("'sako-image-core.js'"));});
 
 test('customer image surfaces use SAKO branding without changing underlying inference model',()=>{for(const p of ['web/sako-create.html','web/sako-create.js','web/sako-home.html'])assert.doesNotMatch(read(p),/FLUX|Klein/i);assert.match(read('scripts/generation-route.mjs'),/flux-2-klein-4b/);});
+
+test('quality controls start with advanced modes disabled and require quota consent',()=>{const h=read('web/sako-create.html'),j=read('web/sako-create.js');assert.match(h,/name="quality" value="signature" disabled/);assert.match(h,/name="quality" value="ultra" disabled/);assert.ok(j.includes("action:'capabilities'"));assert.ok(j.includes('confirmAdvanced:'));});

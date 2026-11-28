@@ -24,6 +24,14 @@ class Test(unittest.TestCase):
                 (r.ROOT/"local-clip.mp4").write_bytes(b"test")
                 self.assertEqual(r.validate("videos",body)["video_source"],"local")
         finally:r.ROOT=old
+    def test_artifact_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=pathlib.Path(tmp)
+            with self.assertRaises(RuntimeError): r.validate_artifact(folder,"captions.srt")
+            (folder/"captions.srt").write_text("invalid",encoding="utf-8")
+            with self.assertRaises(RuntimeError): r.validate_artifact(folder,"captions.srt")
+            (folder/"captions.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n",encoding="utf-8")
+            r.validate_artifact(folder,"captions.srt")
     def test_private_http(self):
         r.KEY="test-secret-only-not-production"
         s=r.ThreadingHTTPServer(("127.0.0.1",0),r.Handler)

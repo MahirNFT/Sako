@@ -1,3 +1,4 @@
+import {runAI,BusyError} from './runtime.mjs';
 import {equal,COOKIE,validSession} from './owner-session.mjs';
 export const MODEL='@cf/google/gemma-4-26b-a4b-it';
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -22,7 +23,7 @@ export async function handleCreative(request,env){
  const messages=[{role:'system',content:instructions[input.mode]+' Respond in the language requested by the user, including natural Amharic when requested. Write the actual requested creative work immediately, without analysis or reasoning. Keep the response complete and concise. Use readable headings, paragraphs and dialogue.'},...context.map(m=>({role:m.role,content:m.content})),{role:'user',content:input.prompt.trim()}];
  try{
   for(let attempt=0;attempt<2;attempt++){
-   const data=await env.AI.run(MODEL,{messages,max_completion_tokens:attempt?3200:2400,chat_template_kwargs:{enable_thinking:false},temperature:attempt?0.4:0.7,stream:false});
+   const data=await runAI(env,MODEL,{messages,max_completion_tokens:input.mode==='enhance'?(attempt?1200:900):(attempt?3200:2400),chat_template_kwargs:{enable_thinking:false},temperature:attempt?0.4:0.7,stream:false});
    const output=extractCreativeText(data);
    if(output)return reply({output:output.slice(0,12000),model:MODEL,truncated:data?.choices?.[0]?.finish_reason==='length'||output.length>12000});
    // Retry only a completed, empty non-refusal response. Never retry transport, quota or refusal failures.
@@ -31,6 +32,7 @@ export async function handleCreative(request,env){
   }
   return reply({error:'The AI completed without returning a script. Your brief is preserved; try again or start a new conversation.',code:'EMPTY_OUTPUT'},502);
  }catch(e){
+  if(e instanceof BusyError)return reply({error:'AI engine busy. Try again shortly.',code:'BUSY'},429);
   const quota=/quota|neuron|rate.limit|daily.limit|1031|429/i.test(String(e?.message||''));
   return reply({error:quota?'Daily AI quota or capacity reached. Try again later; no paid fallback was attempted.':'SAKO AI could not complete the request. Your brief is preserved.',code:quota?'QUOTA':'AI_INFERENCE'},quota?429:502);
  }

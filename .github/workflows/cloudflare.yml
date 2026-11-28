@@ -1,0 +1,64 @@
+name: SAKO Cloudflare Preview
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cloudflare.yml'
+      - 'scripts/**'
+      - 'upstream'
+      - '.gitmodules'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sako-cloudflare
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      NEXT_TELEMETRY_DISABLED: '1'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm test
+      - run: npm run prepare
+      - run: node scripts/edge-preview.mjs
+      - name: Install upstream dependencies
+        working-directory: .sako/studio
+        run: npm install --no-audit --no-fund
+      - name: Build shared studio packages
+        working-directory: .sako/studio
+        run: npm run build:packages
+      - name: Initialize Cloudflare adapter (no paid bindings)
+        working-directory: .sako/studio
+        run: |
+          npx --yes vinext check
+          npx --yes vinext init --platform=cloudflare --name sako --cdn-cache=none --data-cache=none --image-optimization=none --no-prerender
+      - name: Build and validate Worker
+        working-directory: .sako/studio
+        run: npx @vinext/cloudflare deploy --dry-run
+      - name: Deploy validated preview
+        working-directory: .sako/studio
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: '8cd3c74c816b359895b11913b51da3e4'
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN"; exit 1; }
+          npx @vinext/cloudflare deploy --skip-build
+      - name: Verify public preview
+        run: |
+          for i in {1..12}; do
+            if curl -fsSL --max-time 15 https://sako.eddieaman475.workers.dev/studio -o /tmp/sako-live.html && grep -q 'SAKO' /tmp/sako-live.html; then break; fi
+            sleep 5
+          done
+          grep -q 'SAKO' /tmp/sako-live.html
+          test "$(curl -s -o /dev/null -w '%{http_code}' https://sako.eddieaman475.workers.dev/api/v1/preview-check)" = 503

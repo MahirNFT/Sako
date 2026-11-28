@@ -2,23 +2,25 @@ const $=id=>document.getElementById(id);
 const status=t=>{$('status').textContent=t;};
 const fields=['mode','subject','terms','script','voice','captionPosition','captionMode','captionAnimation','source','aspect','fit','motion','transition'];
 const numeric=['speed','volume','fontSize','clipDuration','clipSpeed'];
-let busy=false,timer=null,active=null,running=false,blocked=false,serial=0;
+let busy=false,timer=null,active=null,running=false,blocked=false,serial=0,signedIn=false,authBusy=true;
 const queue=[],history=[];
 const panel=document.createElement('section');panel.className='panel';
 const heading=document.createElement('h2');heading.textContent='Production queue';panel.append(heading);
 const note=document.createElement('p');note.textContent='Add different briefs, then run them one at a time. No daily SAKO job cap. Keep this tab open; the queue is not stored. Provider quotas and renderer resources still apply.';panel.append(note);
 function button(label,fn){const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=label;b.addEventListener('click',fn);return b;}
 const add=button('Add current brief to queue',()=>{if(!$('form').reportValidity())return;queue.push({number:++serial,input:brief()});paint();});
-const run=button('Run / resume queue',()=>{if(busy||active||blocked||!queue.length||!$('key').value)return;running=true;next();});
+const run=button('Run / resume queue',()=>{if(busy||active||blocked||!queue.length||!signedIn)return;running=true;next();});
 const pause=button('Pause after current job',()=>{running=false;paint();});
 const clear=button('Clear waiting jobs',()=>{queue.length=0;running=false;paint();});
 const listing=document.createElement('div'),results=document.createElement('div');
 panel.append(add,run,pause,clear,listing,results);$('form').after(panel);
 function paint(){
- add.disabled=busy;run.disabled=busy||!!active||blocked||!queue.length||running;
+ add.disabled=busy;run.disabled=busy||!!active||blocked||!queue.length||running||!signedIn||authBusy;
  pause.disabled=!running;clear.disabled=!queue.length;
- $('start').disabled=busy||!!active||blocked||running||!!queue.length;
- $('check').disabled=busy;$('refresh').disabled=busy;
+ $('start').disabled=busy||!!active||blocked||running||!!queue.length||!signedIn||authBusy;
+ $('check').disabled=busy||!signedIn||authBusy;$('refresh').disabled=busy||!signedIn||authBusy;
+ $('login').disabled=authBusy||busy;$('logout').disabled=authBusy||busy||!!active;
+ $('signin').hidden=signedIn;$('logout').hidden=!signedIn;
  $('task').readOnly=!!active;
  listing.textContent=queue.length+' waiting · '+history.length+' finished or unresolved'+(active?' · rendering job '+active.number:'')+(blocked?' · submission outcome uncertain; check renderer before continuing':'');
  results.replaceChildren();
@@ -28,14 +30,30 @@ function paint(){
  results.append(row);}
 }
 function brief(){const input={action:'start',confirm:$('confirm').checked,captions:$('captions').checked};for(const k of fields)input[k]=$(k).value;for(const k of numeric)input[k]=Number($(k).value);return input;}
-async function call(input,download=false){
- const r=await fetch('/api/sako/film',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+$('key').value},body:JSON.stringify(input),cache:'no-store',signal:AbortSignal.timeout(download?120000:35000)});
- if(!r.ok){let msg='Request failed ('+r.status+')';try{msg=(await r.json()).error||msg;}catch{}const e=Error(msg);e.http=r.status;throw e;}return download?r.blob():r.json();
+async function call(input,download=false,code=''){
+ const r=await fetch('/api/sako/film',{method:'POST',headers:{'Content-Type':'application/json',...(code?{Authorization:'Bearer '+code}:{})},credentials:'same-origin',body:JSON.stringify(input),cache:'no-store',signal:AbortSignal.timeout(download?120000:35000)});
+ if(!r.ok){if(r.status===401){signedIn=false;running=false;$('sessionStatus').textContent='Sign in to continue.';paint();}let msg='Request failed ('+r.status+')';try{msg=(await r.json()).error||msg;}catch{}const e=Error(msg);e.http=r.status;throw e;}return download?r.blob():r.json();
 }
 async function download(id,name){try{const blob=await call({action:'download',taskId:id,file:name},true);const link=document.createElement('a');const url=URL.createObjectURL(blob);link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}catch(e){status(e.message);}}
+async function restoreSession(){
+ authBusy=true;paint();
+ try{await call({action:'session'});signedIn=true;$('sessionStatus').textContent='Signed in on this device.';}
+ catch(e){signedIn=false;$('sessionStatus').textContent=e.http===401?'Sign in once to remember this device.':e.message;}
+ finally{authBusy=false;paint();}
+}
+$('login').addEventListener('click',async()=>{
+ if(authBusy||busy)return;
+ const code=$('key').value.trim();if(code.length<24){$('sessionStatus').textContent='Enter your owner access code.';return;}
+ authBusy=true;paint();
+ try{await call({action:'login'},false,code);await call({action:'session'});signedIn=true;$('sessionStatus').textContent='Signed in for up to 30 days.';}
+ catch(e){signedIn=false;$('sessionStatus').textContent=e.message;}
+ finally{$('key').value='';authBusy=false;paint();}
+});
+$('key').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('login').click();}});
+$('logout').addEventListener('click',async()=>{if(authBusy||busy||active)return;authBusy=true;running=false;paint();try{await call({action:'logout'});signedIn=false;clearTimeout(timer);$('sessionStatus').textContent='Signed out.';}catch(e){$('sessionStatus').textContent=e.message;}finally{authBusy=false;paint();}});
 function updateMode(){const video=$('mode').value==='videos';$('topic').hidden=!video;$('editing').hidden=!video;}
 $('mode').addEventListener('change',updateMode);updateMode();
-$('check').addEventListener('click',async()=>{if(busy)return;busy=true;paint();try{await call({action:'check'});status('Renderer connected.');}catch(e){status(e.message);}finally{busy=false;paint();}});
+$('check').addEventListener('click',async()=>{if(busy)return;busy=true;paint();try{await call({action:'check'});status('Renderer connected.');$('sessionStatus').textContent='Signed in · Renderer connected.';}catch(e){status(e.message);$('sessionStatus').textContent=e.message;}finally{busy=false;paint();}});
 async function next(){
  if(busy||active||blocked||!running||!queue.length){if(!queue.length)running=false;paint();return;}
  const job=queue.shift();busy=true;paint();$('progress').value=0;$('files').replaceChildren();$('task').value='';status('Submitting job '+job.number+'…');
@@ -53,6 +71,6 @@ async function refresh(){
  finally{busy=false;paint();if(again)timer=setTimeout(refresh,5000);else if(advance)next();}
 }
 $('refresh').addEventListener('click',refresh);
-$('form').addEventListener('submit',e=>{e.preventDefault();if(busy||active||blocked||running||queue.length)return;queue.push({number:++serial,input:brief()});running=true;next();});
+$('form').addEventListener('submit',e=>{e.preventDefault();if(busy||active||blocked||running||queue.length||!signedIn||authBusy)return;queue.push({number:++serial,input:brief()});running=true;next();});
 window.addEventListener('pagehide',()=>{$('key').value='';clearTimeout(timer);running=false;});
-paint();
+restoreSession();

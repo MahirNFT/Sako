@@ -4,6 +4,30 @@ const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control
 const choose=(x,allowed,fallback)=>allowed.includes(x)?x:fallback;
 const bounded=(x,min,max,fallback)=>typeof x==='number'&&Number.isFinite(x)?Math.max(min,Math.min(max,x)):fallback;
 async function equal(a,b){if(!a||!b||a.length>256||b.length>256)return false;const enc=new TextEncoder();const h=async x=>new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(x)));const x=await h(a),y=await h(b);let v=0;for(let i=0;i<x.length;i++)v|=x[i]^y[i];return v===0;}
+const SESSION_AGE=30*24*60*60;
+const COOKIE='__Host-sako-film';
+const cookie=(value,age)=>COOKIE+'='+value+'; Path=/; Max-Age='+age+'; HttpOnly; Secure; SameSite=Strict';
+async function sign(secret,body){
+ const enc=new TextEncoder();
+ const key=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+ const bytes=new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode('SAKO-film-session-v1:'+body)));
+ return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function createSession(secret){
+ const body=Math.floor(Date.now()/1000+SESSION_AGE)+'.'+crypto.randomUUID();
+ return body+'.'+await sign(secret,body);
+}
+async function validSession(request,secret){
+ const matches=(request.headers.get('cookie')||'').split(';').map(s=>s.trim()).filter(s=>s.startsWith(COOKIE+'='));
+ if(matches.length!==1)return false;
+ const token=matches[0].slice(COOKIE.length+1);
+ if(!/^\d{10,11}\.[a-f0-9-]{36}\.[a-f0-9]{64}$/.test(token))return false;
+ const [expires,nonce,mac]=token.split('.');
+ const now=Math.floor(Date.now()/1000);
+ if(Number(expires)<=now||Number(expires)>now+SESSION_AGE)return false;
+ return equal(mac,await sign(secret,expires+'.'+nonce));
+}
+function sessionReply(data,value,age){const response=json(data);response.headers.set('Set-Cookie',cookie(value,age));return response;}
 async function read(request){const reader=request.body.getReader();const decoder=new TextDecoder();let raw='',size=0;try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>20000){await reader.cancel();throw Error('Request too large');}raw+=decoder.decode(value,{stream:true});}return JSON.parse(raw+decoder.decode());}finally{reader.releaseLock();}}
 export function buildJob(input){
  if(!['audio','subtitle','videos'].includes(input.mode))throw Error('Unsupported production mode.');
@@ -31,13 +55,20 @@ function artifacts(d,base){
 export async function handleFilm(request,env,fetchImpl=fetch){
  if(request.headers.get('origin')!==new URL(request.url).origin)return json({error:'Open the Film Studio directly.'},403);
  const auth=request.headers.get('authorization')||'';
- if(!auth.startsWith('Bearer ')||auth.length>263)return json({error:'Owner access code required.'},401);
- if(!env.SAKO_ACCESS_KEY)return json({error:'Owner access is not configured.'},503);
- if(!await equal(auth.slice(7),env.SAKO_ACCESS_KEY))return json({error:'Invalid owner access code.'},401);
- if(!env.MPT_RENDERER_URL||!env.MPT_RENDERER_KEY)return json({error:'Renderer not connected. Start the private MoneyPrinterTurbo runtime first.'},503);
- let base;try{base=new URL(env.MPT_RENDERER_URL);if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash||base.pathname!=='/'||env.MPT_RENDERER_KEY.length<24)throw Error();}catch{return json({error:'Renderer configuration invalid.'},503);}
+ const hasBearer=auth.startsWith('Bearer ')&&auth.length<=263;
+ // Anonymous calls retain the existing 401 contract.
+ if(!hasBearer&&!(request.headers.get('cookie')||'').includes(COOKIE+'='))return json({error:'Sign in to Film Studio first.'},401);
+ if(!env.SAKO_ACCESS_KEY||env.SAKO_ACCESS_KEY.length<24)return json({error:'Owner access is not configured.'},503);
+ const bearerOK=hasBearer&&await equal(auth.slice(7),env.SAKO_ACCESS_KEY);
+ const sessionOK=await validSession(request,env.SAKO_ACCESS_KEY);
+ if(!bearerOK&&!sessionOK)return json({error:'Owner session expired or access code invalid. Sign in again.'},401);
  if(!(request.headers.get('content-type')||'').startsWith('application/json'))return json({error:'JSON required.'},415);
  let input;try{input=await read(request);if(!input||typeof input!=='object')throw Error();}catch{return json({error:'Invalid or oversized request.'},400);}
+ if(input.action==='login'){if(!bearerOK)return json({error:'Owner access code required for sign-in.'},401);return sessionReply({signedIn:true},await createSession(env.SAKO_ACCESS_KEY),SESSION_AGE);}
+ if(input.action==='session')return json({signedIn:true});
+ if(input.action==='logout')return sessionReply({signedIn:false},'',0);
+ if(!env.MPT_RENDERER_URL||!env.MPT_RENDERER_KEY)return json({error:'Renderer not connected. Start the private MoneyPrinterTurbo runtime first.'},503);
+ let base;try{base=new URL(env.MPT_RENDERER_URL);if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash||base.pathname!=='/'||env.MPT_RENDERER_KEY.length<24)throw Error();}catch{return json({error:'Renderer configuration invalid.'},503);}
  const call=async(path,body)=>fetchImpl(new URL('/api/v1/'+path,base),{method:body?'POST':'GET',headers:{'x-api-key':env.MPT_RENDERER_KEY,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(25000)});
  const get=async(path,body)=>{const r=await call(path,body);if(!r.ok)throw Error('Renderer HTTP '+r.status);const d=await r.json();if(d.status!==200||!d.data)throw Error('Invalid renderer response');return d.data;};
  try{

@@ -1,0 +1,32 @@
+/* SAKO Android Signature 0.3: applies only to the known first-party studio pages. */
+:root{color-scheme:dark;--sako-bg:#080808;--sako-surface:#121212;--sako-border:#343434;--sako-text:#f5f5f5;--sako-muted:#bcbcbc}
+html{background:#080808;-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+body{background:var(--sako-bg);color:var(--sako-text);font-family:system-ui,-apple-system,"Roboto",sans-serif;line-height:1.55}
+body .sako-nav{display:none!important}
+body .lab-top{display:none!important}
+main,.lab-shell{max-width:100%;padding-left:16px!important;padding-right:16px!important}
+h1,h2,h3{letter-spacing:-.035em;line-height:1.16}
+h1{font-weight:680}h2{font-weight:650}
+p,small,caption{overflow-wrap:anywhere}
+button,input,select,textarea{font:inherit;letter-spacing:normal}
+button,a,input,select,textarea,summary{ -webkit-tap-highlight-color:transparent}
+button,select,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]){min-height:46px}
+textarea,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),select{font-size:16px!important;border-radius:14px!important;border-color:#454545!important;color:#f5f5f5;background:#111111;line-height:1.55}
+textarea{padding:14px!important;overflow-wrap:anywhere}
+textarea::placeholder,input::placeholder{color:#999999}
+button{border-radius:14px!important;transition:transform .12s ease,opacity .12s ease,background .16s ease}
+button:not(:disabled):active,.tool-card:active{transform:scale(.985)}
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid #ffffff;outline-offset:3px}
+button:disabled{opacity:.48}
+.tool-card,.panel,.lab-card,.lab-account{border-radius:20px!important;border-color:#343434!important}
+.tool-card{min-height:124px;transition:transform .12s ease,background .15s ease}
+.tool-card strong{font-size:17px}
+.tool-card .action{font-size:13px}
+.tool-card .eyebrow{letter-spacing:.08em}
+.lab-heading h1{font-size:clamp(34px,9vw,46px)}
+.ratio-chip,.quality-choice{min-height:50px}
+input[type=checkbox],input[type=radio]{accent-color:#ffffff}
+input[type=range]{accent-color:#ffffff}
+img{max-width:100%}
+@media(max-width:360px){main,.lab-shell{padding-left:12px!important;padding-right:12px!important}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}

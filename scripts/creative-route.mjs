@@ -1,4 +1,4 @@
-import {runAI,BusyError} from './runtime.mjs';
+import {runAI,BusyError,creativeStream} from './runtime.mjs';
 import {equal,COOKIE,validSession} from './owner-session.mjs';
 export const MODEL='@cf/google/gemma-4-26b-a4b-it';
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -22,6 +22,10 @@ export async function handleCreative(request,env){
  if(!Array.isArray(context)||context.length>4||context.length%2||context.some((m,i)=>!m||m.role!==(i%2?'assistant':'user')||typeof m.content!=='string'||!m.content.trim()||m.content.length>3500)||context.reduce((n,m)=>n+m.content.length,0)>6500)return reply({error:'Conversation context is too large. Start a new chat.',code:'CONTEXT_LIMIT'},400);
  const messages=[{role:'system',content:instructions[input.mode]+' Respond in the language requested by the user, including natural Amharic when requested. Write the actual requested creative work immediately, without analysis or reasoning. Keep the response complete and concise. Use readable headings, paragraphs and dialogue.'},...context.map(m=>({role:m.role,content:m.content})),{role:'user',content:input.prompt.trim()}];
  try{
+  if(request.headers.get('accept')==='application/x-ndjson'){
+   const source=await runAI(env,MODEL,{messages,max_completion_tokens:input.mode==='enhance'?900:2400,chat_template_kwargs:{enable_thinking:false},temperature:0.7,stream:true});
+   return new Response(creativeStream(source),{headers:{'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store, no-transform','X-Content-Type-Options':'nosniff'}});
+  }
   for(let attempt=0;attempt<2;attempt++){
    const data=await runAI(env,MODEL,{messages,max_completion_tokens:input.mode==='enhance'?(attempt?1200:900):(attempt?3200:2400),chat_template_kwargs:{enable_thinking:false},temperature:attempt?0.4:0.7,stream:false});
    const output=extractCreativeText(data);

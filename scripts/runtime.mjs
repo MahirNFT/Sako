@@ -5,10 +5,68 @@ export class BusyError extends Error {constructor(){super('Inference capacity bu
 export async function runAI(env,model,input){
  if(active>=MAX_ACTIVE)throw new BusyError();
  active++;
- const start=performance.now();let outcome='ok';
- try{return await env.AI.run(model,input);}
- catch(e){outcome='error';throw e;}
- finally{active--;console.log(JSON.stringify({event:'sako.inference',model,outcome,ms:Math.round(performance.now()-start)}));}
+ const start=performance.now();let released=false;
+ const release=outcome=>{if(released)return;released=true;active--;console.log(JSON.stringify({event:'sako.inference',model,outcome,ms:Math.round(performance.now()-start)}));};
+ try{
+  const result=await env.AI.run(model,input);
+  if(input.stream&&typeof result?.getReader==='function'){
+   const reader=result.getReader();
+   return new ReadableStream({
+    async pull(controller){try{const {done,value}=await reader.read();if(done){release('ok');controller.close();}else controller.enqueue(value);}catch(e){release('error');controller.error(e);}},
+    async cancel(reason){try{await reader.cancel(reason);}finally{release('cancelled');}}
+   },{highWaterMark:0});
+  }
+  release('ok');return result;
+ }catch(e){release('error');throw e;}
+}
+// Keep the streaming slot occupied until EOF or cancellation. Only visible text deltas leave the server.
+export function creativeStream(source){
+ if(typeof source?.getReader!=='function')throw Error('Provider did not return a stream');
+ const reader=source.getReader(),decoder=new TextDecoder(),encoder=new TextEncoder();
+ let buffer='',held='',hidden=false,output='',finished=false,truncated=false,closed=false;
+ const line=event=>encoder.encode(JSON.stringify(event)+'\n');
+ const filter=(chunk,flush=false)=>{
+  held+=chunk;let visible='';
+  while(held){
+   const tag=hidden?'</think>':'<think>',lower=held.toLowerCase(),index=lower.indexOf(tag);
+   if(index>=0){if(!hidden)visible+=held.slice(0,index);held=held.slice(index+tag.length);hidden=!hidden;continue;}
+   let keep=0;
+   for(let i=1;i<tag.length&&i<=held.length;i++)if(lower.endsWith(tag.slice(0,i)))keep=i;
+   if(!hidden)visible+=held.slice(0,held.length-keep);
+   held=held.slice(held.length-keep);
+   if(flush)held='';
+   break;
+  }
+  return visible;
+ };
+ const stop=async()=>{if(closed)return;closed=true;try{await reader.cancel();}catch{}};
+ return new ReadableStream({
+  async pull(controller){
+   const emit=chunk=>{const text=filter(chunk).slice(0,12000-output.length);if(text){output+=text;controller.enqueue(line({type:'delta',text}));}if(output.length>=12000){truncated=true;finished=true;}return !!text;};
+   try{
+    while(!finished){
+     const idx=buffer.indexOf('\n');
+     if(idx<0){const {done,value}=await reader.read();if(done)throw Error('Unexpected stream end');buffer+=decoder.decode(value,{stream:true});if(buffer.length>262144)throw Error('Oversized stream frame');continue;}
+     const row=buffer.slice(0,idx).trim();buffer=buffer.slice(idx+1);
+     if(!row.startsWith('data:'))continue;
+     const raw=row.slice(5).trim();
+     if(raw==='[DONE]'){finished=true;break;}
+     if(!raw)continue;
+     const data=JSON.parse(raw),choice=data.choices?.[0],delta=choice?.delta;
+     if(data.error||choice?.finish_reason==='content_filter'||delta?.refusal)throw Error('Provider rejected response');
+     const part=typeof delta?.content==='string'?delta.content:typeof data.response==='string'?data.response:'';
+     const emitted=part&&emit(part);
+     if(choice?.finish_reason==='length')truncated=true;
+     if(choice?.finish_reason==='stop'||choice?.finish_reason==='length'||data.done===true)finished=true;
+     if(emitted&&!finished)return;
+    }
+    const tail=filter('',true);if(tail&&output.length<12000){const text=tail.slice(0,12000-output.length);output+=text;controller.enqueue(line({type:'delta',text}));}
+    if(!output.trim())throw Error('Empty output');
+    controller.enqueue(line({type:'done',truncated}));controller.close();await stop();
+   }catch{controller.enqueue(line({type:'error',error:'Response interrupted. Retry when ready.'}));controller.close();await stop();}
+  },
+  async cancel(){await stop();}
+ },{highWaterMark:0});
 }
 export async function observe(kind,handler,request,env){
  const start=performance.now(),id=crypto.randomUUID();let status=500;

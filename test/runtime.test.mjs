@@ -16,3 +16,11 @@ test('request timing and opaque ID exposed without body mutation',async()=>{
 test('reject missing, truncated or disguised image payloads',()=>{
  for(const payload of ['',null,'/9j/AA==','aGVsbG8gd29ybGQ=','iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB'])assert.throws(()=>validateImage(payload));
 });
+
+test('streaming inference retains its slot until cancellation',async()=>{
+ const env={AI:{run:async()=>new ReadableStream({})}};
+ const a=await runAI(env,'text',{stream:true}),b=await runAI(env,'text',{stream:true});
+ await assert.rejects(runAI(env,'text',{stream:true}),BusyError);
+ await a.cancel();await b.cancel();
+ assert.equal(await runAI({AI:{run:async()=>42}},'text',{}),42);
+});
